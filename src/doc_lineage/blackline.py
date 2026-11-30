@@ -8,8 +8,9 @@ import math
 import os
 import re
 import zlib
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from importlib.resources import files
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -18,6 +19,14 @@ from zipfile import BadZipFile, ZipFile
 
 from jsonschema import ValidationError
 
+from doc_lineage.compare.classify import (
+    ClassifiedSegment,
+    SegmentPair,
+    classify_segment,
+    load_class_catalog,
+    load_tier_catalog,
+)
+from doc_lineage.compare.silence import apply_silence_invariant
 from doc_lineage.identity import sha256_bytes
 from doc_lineage.ingest import (
     MANIFEST_FILENAME,
@@ -288,7 +297,9 @@ def _run_file(run: Path, relative: str) -> bytes:
         raise ValueError(f"missing or unreadable ingest artifact: {relative}") from exc
 
 
-def load_section_ingest(run_dir: Path) -> tuple[dict[str, str], DocumentSections]:
+def load_section_ingest(
+    run_dir: Path,
+) -> tuple[dict[str, str], DocumentSections, dict[str, Segment]]:
     """Validate a persisted PDF ingest, including every manifested artifact.
 
     No parsing, OCR, network or native helper runs here. Legacy runs without a
@@ -341,6 +352,7 @@ def load_section_ingest(run_dir: Path) -> tuple[dict[str, str], DocumentSections
     if not isinstance(rows, list) or not rows:
         raise ValueError("invalid empty segments payload")
     segments: list[Segment] = []
+    segment_index: dict[str, Segment] = {}
     last_page = 1
     for order, row in enumerate(rows, start=1):
         try:
@@ -362,12 +374,13 @@ def load_section_ingest(run_dir: Path) -> tuple[dict[str, str], DocumentSections
             raise ValueError("invalid segment content/order binding")
         last_page = segment.page
         segments.append(segment)
+        segment_index[segment.segment_id] = segment
     binding = {
         "source_sha256": digest,
         "segments_sha256": sha256_bytes(segment_bytes),
         "manifest_sha256": sha256_bytes(manifest_bytes),
     }
-    return binding, build_section_tree(segments, source_sha256=digest)
+    return binding, build_section_tree(segments, source_sha256=digest), segment_index
 
 
 def unassigned_diagnostics(doc: DocumentSections) -> dict[str, Any]:
@@ -383,8 +396,8 @@ def _section_comparison(
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     if isinstance(threshold, bool) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError("threshold must be finite and between 0 and 1")
-    original, left = load_section_ingest(original_run)
-    modified, right = load_section_ingest(modified_run)
+    original, left, _ = load_section_ingest(original_run)
+    modified, right, _ = load_section_ingest(modified_run)
     identity = {
         "schema_version": "comparison-identity/v1",
         "mode": SECTION_PAIRING_MODE,
@@ -509,6 +522,281 @@ def load_section_comparison(
         if decisions != record["decisions"]:
             raise ValueError("comparison decisions tamper or unsupported engine version")
         if unassigned != record["unassigned"]:
+            raise ValueError("comparison unassigned-text diagnostics tamper")
+    except (KeyError, TypeError, AttributeError) as exc:
+        raise ValueError("invalid comparison artifact structure") from exc
+    return record
+
+
+SECTION_CLASSIFIED_SCHEMA = "section-classified-comparison/v1"
+SECTION_CLASSIFIED_MODE = "classified-extracted-pdf-sections"
+CLASSIFICATION_ENGINE = "segment-classify/v1"
+CLASSIFIED_ROW_SCHEMA = "section-classification/v1"
+UNRESOLVED_ROW_SCHEMA = "section-classification-unresolved/v1"
+_COMPARE_DATA = files("doc_lineage.compare").joinpath("data")
+
+
+def _catalog_bindings() -> dict[str, str]:
+    classes_bytes = _COMPARE_DATA.joinpath("segment_classes.json").read_bytes()
+    tiers_bytes = _COMPARE_DATA.joinpath("segment_tiers.json").read_bytes()
+    return {
+        "segment_classes_sha256": sha256_bytes(classes_bytes),
+        "segment_tiers_sha256": sha256_bytes(tiers_bytes),
+    }
+
+
+def _evidence_pages(segment_ids: Sequence[str], segments: Mapping[str, Segment]) -> list[int]:
+    return sorted({segments[segment_id].page - 1 for segment_id in segment_ids})
+
+
+def _duplicate_section_id(section_id: str, left: DocumentSections, right: DocumentSections) -> bool:
+    left_count = sum(1 for section in left.sections if section.section_id == section_id)
+    right_count = sum(1 for section in right.sections if section.section_id == section_id)
+    return left_count > 1 or right_count > 1
+
+
+def _provenance_for_pair(
+    pair: SectionPair,
+    left_segments: Mapping[str, Segment],
+    right_segments: Mapping[str, Segment],
+) -> dict[str, Any]:
+    left_ids = list(pair.left.segment_ids) if pair.left is not None else []
+    right_ids = list(pair.right.segment_ids) if pair.right is not None else []
+    return {
+        "section_id": pair.section_id,
+        "pairing_method": pair.pairing_method,
+        "confidence": _finite_confidence(pair.confidence),
+        "left_segment_ids": left_ids,
+        "right_segment_ids": right_ids,
+        "left_evidence_pages": _evidence_pages(left_ids, left_segments),
+        "right_evidence_pages": _evidence_pages(right_ids, right_segments),
+    }
+
+
+def _classify_pair(
+    pair: SectionPair,
+    *,
+    tiers: Any,
+    classes: Any,
+) -> ClassifiedSegment:
+    segment_pair = SegmentPair(
+        section_id=pair.section_id,
+        prior_text=pair.left.text if pair.left is not None else None,
+        current_text=pair.right.text if pair.right is not None else None,
+        explicit_removal=False,
+    )
+    classified = classify_segment(segment_pair, tiers=tiers, classes=classes)
+    prior_mentions = 1 if pair.left is not None else 0
+    current_mentions = 1 if pair.right is not None else 0
+    return apply_silence_invariant(
+        classified,
+        prior_mentions=prior_mentions,
+        current_mentions=current_mentions,
+        explicit_removal=False,
+    )
+
+
+def classified_row_for(
+    pair: SectionPair, classified: ClassifiedSegment, provenance: dict[str, Any]
+) -> dict[str, Any]:
+    """Serialize one successful section classification row."""
+    return {
+        "schema_version": CLASSIFIED_ROW_SCHEMA,
+        "section_id": pair.section_id,
+        "pairing_method": pair.pairing_method,
+        "confidence": provenance["confidence"],
+        "change_type": classified.change_type,
+        "tier": classified.tier,
+        "tier_label": classified.tier_label,
+        "class_label": classified.class_label,
+        "similarity": classified.similarity,
+        "left_segment_ids": provenance["left_segment_ids"],
+        "right_segment_ids": provenance["right_segment_ids"],
+        "left_evidence_pages": provenance["left_evidence_pages"],
+        "right_evidence_pages": provenance["right_evidence_pages"],
+    }
+
+
+def unresolved_row_for(
+    pair: SectionPair, provenance: dict[str, Any], *, reason: str
+) -> dict[str, Any]:
+    """Serialize one pairing row that does not receive automatic classification."""
+    return {
+        "schema_version": UNRESOLVED_ROW_SCHEMA,
+        **provenance,
+        "reason": reason,
+    }
+
+
+def _section_classified(
+    original_run: Path, modified_run: Path, threshold: float
+) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+    if isinstance(threshold, bool) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
+        raise ValueError("threshold must be finite and between 0 and 1")
+    original, left, left_segments = load_section_ingest(original_run)
+    modified, right, right_segments = load_section_ingest(modified_run)
+    identity = {
+        "schema_version": "comparison-identity/v1",
+        "mode": SECTION_CLASSIFIED_MODE,
+        "original": original,
+        "modified": modified,
+        "catalogs": _catalog_bindings(),
+        "options": {
+            "header_confidence_threshold": float(threshold),
+            "pairing_engine": SECTION_ENGINE,
+            "classification_engine": CLASSIFICATION_ENGINE,
+        },
+    }
+    tiers = load_tier_catalog()
+    classes = load_class_catalog(tiers=tiers)
+    pairs = align_sections(left, right, threshold=threshold)
+    duplicate_ids = {
+        section_id
+        for section_id in {section.section_id for section in left.sections}
+        | {section.section_id for section in right.sections}
+        if _duplicate_section_id(section_id, left, right)
+    }
+    classifications: list[dict[str, Any]] = []
+    unresolved: list[dict[str, Any]] = []
+    for pair in pairs:
+        provenance = _provenance_for_pair(pair, left_segments, right_segments)
+        if pair.section_id in duplicate_ids:
+            unresolved.append(unresolved_row_for(pair, provenance, reason="duplicate_section_id"))
+            continue
+        if (
+            pair.pairing_method == "manual_review"
+            and pair.left is not None
+            and pair.right is not None
+        ):
+            unresolved.append(unresolved_row_for(pair, provenance, reason="low_header_confidence"))
+            continue
+        if pair.pairing_method == "manual_review" and ((pair.left is None) ^ (pair.right is None)):
+            classified = _classify_pair(pair, tiers=tiers, classes=classes)
+            classifications.append(classified_row_for(pair, classified, provenance))
+            continue
+        if pair.pairing_method == "manual_review":
+            unresolved.append(unresolved_row_for(pair, provenance, reason="unmatched_section"))
+            continue
+        classified = _classify_pair(pair, tiers=tiers, classes=classes)
+        classifications.append(classified_row_for(pair, classified, provenance))
+    unassigned = {
+        "original": unassigned_diagnostics(left),
+        "modified": unassigned_diagnostics(right),
+    }
+    return identity, classifications, unresolved, unassigned
+
+
+def create_classified_section_comparison(
+    original_run: Path,
+    modified_run: Path,
+    *,
+    store: Path,
+    threshold: float = DEFAULT_HEADER_CONFIDENCE_THRESHOLD,
+) -> str:
+    """Publish a content-bound classified section comparison."""
+    identity, classifications, unresolved, unassigned = _section_classified(
+        original_run, modified_run, threshold
+    )
+    directory = store.expanduser().resolve()
+    record = {
+        "schema_version": SECTION_CLASSIFIED_SCHEMA,
+        "comparison_id": f"cmp_{uuid4().hex}",
+        "identity": identity,
+        "identity_sha256": sha256_bytes(_canonical_bytes(identity)),
+        "runs": {
+            "original": os.path.relpath(original_run.expanduser().resolve(), directory),
+            "modified": os.path.relpath(modified_run.expanduser().resolve(), directory),
+        },
+        "classifications": classifications,
+        "unresolved": unresolved,
+        "unassigned": unassigned,
+    }
+    record["record_sha256"] = sha256_bytes(_canonical_bytes(record))
+    directory.mkdir(mode=0o700, parents=True, exist_ok=True)
+    publish_exclusive(
+        directory / f"{record['comparison_id']}.json",
+        _canonical_bytes(record),
+        prefix=".section-",
+    )
+    return str(record["comparison_id"])
+
+
+def load_classified_section_comparison(
+    comparison_id: str,
+    *,
+    store: Path,
+    original_run: Path | None = None,
+    modified_run: Path | None = None,
+    threshold: float | None = None,
+) -> dict[str, Any]:
+    """Lookup and replay a classified section comparison from persisted bytes."""
+    if SECTION_COMPARISON_ID_RE.fullmatch(comparison_id) is None:
+        raise ValueError("not a comparison ID; expected cmp_<32 lowercase hex>, never a path")
+    directory = store.expanduser().resolve()
+    target = directory / f"{comparison_id}.json"
+    if target.is_symlink():
+        raise ValueError("comparison artifact must not be a symlink")
+    try:
+        raw = target.read_bytes()
+    except FileNotFoundError as exc:
+        raise ValueError(f"unknown comparison ID: {comparison_id}") from exc
+    record = _json_object(raw, "comparison artifact")
+    checksum = record.pop("record_sha256", None)
+    if checksum != sha256_bytes(_canonical_bytes(record)):
+        raise ValueError("comparison artifact tamper: record hash mismatch")
+    record["record_sha256"] = checksum
+    try:
+        if (
+            record["schema_version"] != SECTION_CLASSIFIED_SCHEMA
+            or record["comparison_id"] != comparison_id
+        ):
+            raise ValueError("comparison schema/mode/ID mismatch")
+        identity = record["identity"]
+        if not isinstance(identity, dict) or identity.get("mode") != SECTION_CLASSIFIED_MODE:
+            raise ValueError("comparison schema/mode/ID mismatch")
+        pairing_engine = identity["options"]["pairing_engine"]
+        if pairing_engine in RETIRED_SECTION_ENGINES:
+            raise ValueError(
+                f"comparison engine {pairing_engine} is retired and is not replayed by "
+                f"{SECTION_ENGINE}; run classify-sections again to create a new comparison"
+            )
+        if pairing_engine != SECTION_ENGINE:
+            raise ValueError(f"unsupported pairing engine: {pairing_engine!r}")
+        if identity["options"]["classification_engine"] != CLASSIFICATION_ENGINE:
+            raise ValueError("unsupported classification engine")
+        if identity["catalogs"] != _catalog_bindings():
+            raise ValueError("comparison catalog tamper: catalog inputs mismatch")
+        recorded_threshold = identity["options"]["header_confidence_threshold"]
+        if threshold is not None and threshold != recorded_threshold:
+            raise ValueError("pairing options mismatch")
+        if (original_run is None) != (modified_run is None):
+            raise ValueError("provide both ordered ingest runs or neither")
+        runs = record["runs"]
+        if any(
+            not isinstance(runs[role], str) or not runs[role] for role in ("original", "modified")
+        ):
+            raise ValueError("invalid ingest run locators")
+        left = original_run if original_run is not None else directory / runs["original"]
+        right = modified_run if modified_run is not None else directory / runs["modified"]
+        current_identity, classifications, unresolved, unassigned = _section_classified(
+            left, right, recorded_threshold
+        )
+        if (
+            current_identity["original"] == identity["modified"]
+            and current_identity["modified"] == identity["original"]
+            and identity["original"] != identity["modified"]
+        ):
+            raise ValueError("source order mismatch")
+        if (
+            current_identity != identity
+            or sha256_bytes(_canonical_bytes(identity)) != record["identity_sha256"]
+        ):
+            raise ValueError("comparison input tamper: source/segments/manifest/options mismatch")
+        if _canonical_bytes(classifications) != _canonical_bytes(record["classifications"]):
+            raise ValueError("comparison classification tamper or unsupported engine version")
+        if _canonical_bytes(unresolved) != _canonical_bytes(record["unresolved"]):
+            raise ValueError("comparison unresolved pairing tamper")
+        if _canonical_bytes(unassigned) != _canonical_bytes(record["unassigned"]):
             raise ValueError("comparison unassigned-text diagnostics tamper")
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("invalid comparison artifact structure") from exc
