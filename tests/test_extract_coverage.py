@@ -17,6 +17,7 @@ from reportlab.pdfgen import canvas
 
 from doc_lineage.extract import ExtractCache, extract, reset_cache
 from doc_lineage.extract.ocr import CallableOCRBackend
+from tests.ingest.test_docling_segmenter import _font_encoded_pdf
 
 ROTATED_READING_ORDER = "ROTATED READING ORDER"
 
@@ -548,3 +549,90 @@ def test_failed_recognizer_remains_retryable_with_same_disk_cache(cache_dir, tmp
     assert [span.text for span in second.spans] == ["recovered after failure"]
     assert "page 1" in caplog.text and "RuntimeError" in caplog.text
     assert "private document text" not in caplog.text
+
+
+def _unsupported_font_pdf(path: Path) -> None:
+    """One page whose only font names an encoding pypdf cannot decode."""
+    from pypdf.generic import NameObject
+
+    _font_encoded_pdf(path, NameObject("/UnsupportedEncoding"))
+
+
+def test_unsupported_font_encoding_is_unreadable_with_ocr_off(
+    cache_dir: Path, tmp_path: Path
+) -> None:
+    pdf_path = tmp_path / "unsupported-font.pdf"
+    _unsupported_font_pdf(pdf_path)
+
+    document = extract(pdf_path, ocr_enabled=False, cache=ExtractCache(cache_dir))
+
+    assert not any(span.source == "text_layer" for span in document.spans)
+    assert document.spans == []
+    assert document.coverage.pages_with_text_layer == 0
+    assert document.coverage.pages_unreadable == 1
+    assert document.coverage.unreadable_pages == (1,)
+
+
+@pytest.mark.parametrize("recognized", ["Recognized clause", "   "])
+def test_unsupported_font_encoding_routes_page_to_ocr(
+    cache_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    recognized: str,
+) -> None:
+    from doc_lineage.extract import pdf as pdf_module
+
+    pdf_path = tmp_path / "unsupported-font.pdf"
+    _unsupported_font_pdf(pdf_path)
+    calls: list[tuple[int, int]] = []
+
+    def recognize(image: Image.Image, *, rotation: int = 0) -> str:
+        calls.append(image.size)
+        return recognized
+
+    # Control the renderer so the recognizer runs without an optional renderer.
+    monkeypatch.setattr(pdf_module, "_render_page_image", lambda _page: Image.new("RGB", (20, 20)))
+    document = extract(
+        pdf_path,
+        ocr_backend=CallableOCRBackend(recognize),
+        cache=ExtractCache(cache_dir),
+    )
+
+    assert calls == [(20, 20)]
+    assert document.coverage.pages_with_text_layer == 0
+    if recognized.strip():
+        (span,) = document.spans
+        assert span.source == "ocr"
+        assert span.text == "Recognized clause"
+        assert document.coverage.pages_recognized == 1
+        assert document.coverage.unreadable_pages == ()
+    else:
+        assert document.spans == []
+        assert document.coverage.pages_recognized == 0
+        assert document.coverage.pages_unreadable == 1
+        assert document.coverage.unreadable_pages == (1,)
+
+
+def test_font_differences_mapping_still_extracts_text_layer(
+    cache_dir: Path, tmp_path: Path
+) -> None:
+    from pypdf.generic import ArrayObject, DictionaryObject, NameObject, NumberObject
+
+    pdf_path = tmp_path / "font-differences.pdf"
+    _font_encoded_pdf(
+        pdf_path,
+        DictionaryObject(
+            {
+                NameObject("/BaseEncoding"): NameObject("/WinAnsiEncoding"),
+                NameObject("/Differences"): ArrayObject([NumberObject(65), NameObject("/alpha")]),
+            }
+        ),
+    )
+
+    document = extract(pdf_path, ocr_enabled=False, cache=ExtractCache(cache_dir))
+
+    (span,) = document.spans
+    assert span.source == "text_layer"
+    assert span.text == "α"
+    assert document.coverage.pages_with_text_layer == 1
+    assert document.coverage.unreadable_pages == ()

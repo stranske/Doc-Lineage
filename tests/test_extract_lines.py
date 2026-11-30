@@ -12,6 +12,7 @@ from reportlab.pdfgen import canvas
 
 from doc_lineage.extract import ExtractCache, extract
 from doc_lineage.extract.ocr import CallableOCRBackend
+from tests.ingest.test_docling_segmenter import _font_encoded_pdf
 
 METRIC_LINES = (
     "AAL  $600 million",
@@ -156,3 +157,58 @@ def test_pdf_source_lines_keep_boundary_whitespace(tmp_path: Path) -> None:
     document = extract(source, ocr_enabled=False, cache=ExtractCache())
     assert document.spans[0].text_lines == tuple(raw_text.splitlines())
     assert document.spans[0].text == "First line Last line"
+
+
+@pytest.mark.parametrize("mode", ["off", "ocr"])
+def test_cached_text_layer_for_untrusted_font_is_not_replayed(
+    tmp_path: Path, monkeypatch, mode: str
+) -> None:
+    from pypdf.generic import NameObject
+
+    from doc_lineage.extract import pdf as pdf_module
+    from doc_lineage.extract.office import stable_id_for_bytes
+
+    source = tmp_path / "unsupported-font.pdf"
+    _font_encoded_pdf(source, NameObject("/UnsupportedEncoding"))
+    stable_id = stable_id_for_bytes(source.read_bytes())
+    cache_root = tmp_path / "cache"
+    # What extraction wrote before untrusted fonts were rejected: decoded
+    # garbage recorded as a successful native text read.
+    entry = cache_root / stable_id / "page-1.json"
+    entry.parent.mkdir(parents=True)
+    entry.write_text(
+        json.dumps(
+            {
+                "ocr_mode": mode,
+                "spans": [
+                    {
+                        "text": "A",
+                        "page": 1,
+                        "bbox": None,
+                        "source": "text_layer",
+                        "text_lines": ["A"],
+                    }
+                ],
+            }
+        )
+    )
+    monkeypatch.setattr(pdf_module, "_render_page_image", lambda _page: Image.new("RGB", (20, 20)))
+
+    document = extract(
+        source,
+        ocr_enabled=mode == "ocr",
+        ocr_backend=CallableOCRBackend(lambda image, rotation=0: "Recognized clause"),
+        cache=ExtractCache(cache_root),
+    )
+
+    assert document.stable_id == stable_id
+    assert not any(span.source == "text_layer" for span in document.spans)
+    assert document.coverage.pages_with_text_layer == 0
+    if mode == "ocr":
+        assert [span.source for span in document.spans] == ["ocr"]
+        assert document.coverage.pages_recognized == 1
+    else:
+        assert document.spans == []
+        assert document.coverage.unreadable_pages == (1,)
+    # The false success is overwritten, so no later run replays it either.
+    assert all(span["source"] != "text_layer" for span in json.loads(entry.read_text())["spans"])
