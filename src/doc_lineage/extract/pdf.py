@@ -47,6 +47,13 @@ def extract_pdf(
             # Old native-text entries have already lost their line boundaries.
             # Re-extract from the PDF rather than inventing lines from flat text.
             cached = None
+        if cached and any(
+            span.source == "text_layer" and not page_text_is_trustworthy(page, span.text)
+            for span in cached
+        ):
+            # Entries written before untrusted fonts were rejected recorded
+            # decoded garbage as a native read. Decide the page again.
+            cached = None
         if cached is not None:
             spans.extend(cached)
             outcome = _page_outcome(cached)
@@ -133,6 +140,10 @@ def _extract_pdf_page(
     assert isinstance(page, PageObject)
     raw_text = (page.extract_text() or "") if use_text_layer else ""
     text = raw_text.strip()
+    if text and not page_text_is_trustworthy(page, text):
+        # Text decoded through a font pypdf cannot map is not the page's text.
+        # Treat the page as having no text layer so recognition decides it.
+        raw_text = text = ""
     rotation = int(page.get("/Rotate", 0) or 0)
 
     if text:
@@ -171,6 +182,60 @@ def _extract_pdf_page(
         return [span], "ocr"
 
     return [], "unreadable"
+
+
+def page_text_is_trustworthy(page: object, text: str) -> bool:
+    """Return whether ``text`` extracted from ``page`` is evidence of its content.
+
+    pypdf decodes any font it is handed, guessing when it cannot map an
+    encoding, so non-empty text alone does not prove the page was read. Trust
+    it only when every page font is mapped by ``/ToUnicode`` or a known
+    encoding whose ``/Differences`` name known glyphs, and nothing decoded to
+    U+FFFD. A font dictionary that cannot be inspected is not trusted.
+    """
+    from pypdf.errors import PdfReadError
+
+    if "\ufffd" in text:
+        return False
+    try:
+        return _supported_page_fonts(page)
+    except (PdfReadError, ValueError, KeyError, TypeError, AttributeError):
+        return False
+
+
+def _supported_page_fonts(page: object) -> bool:
+    from pypdf import PageObject
+    from pypdf._codecs import adobe_glyphs, charset_encoding
+
+    assert isinstance(page, PageObject)
+    resources = page.get("/Resources", {})
+    if hasattr(resources, "get_object"):
+        resources = resources.get_object()
+    fonts = resources.get("/Font", {})
+    if hasattr(fonts, "get_object"):
+        fonts = fonts.get_object()
+    for reference in fonts.values():
+        font = reference.get_object()
+        # ToUnicode is the authoritative font-to-Unicode map when present.
+        if font.get("/ToUnicode") is not None:
+            continue
+        encoding = font.get("/Encoding", "/StandardEncoding")
+        if hasattr(encoding, "get_object"):
+            encoding = encoding.get_object()
+        if isinstance(encoding, str):
+            if encoding not in charset_encoding:
+                return False
+        elif isinstance(encoding, dict):
+            if encoding.get("/BaseEncoding", "/StandardEncoding") not in charset_encoding:
+                return False
+            if any(
+                isinstance(value, str) and value not in adobe_glyphs
+                for value in encoding.get("/Differences", [])
+            ):
+                return False
+        else:
+            return False
+    return True
 
 
 def _normalize_reading_order(text: str) -> str:

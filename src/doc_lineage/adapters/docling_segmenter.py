@@ -168,6 +168,8 @@ def _offline_pages(data: bytes) -> tuple[PageText, ...]:
     from pypdf import PdfReader
     from pypdf.errors import PdfReadError
 
+    from doc_lineage.extract.pdf import page_text_is_trustworthy
+
     font_markers = (b"/Font", b"/Encoding", b"/ToUnicode")
     if not any(marker in data for marker in font_markers):
         # Historical fontless fragments have no xref/catalog. Their explicit
@@ -184,48 +186,13 @@ def _offline_pages(data: bytes) -> tuple[PageText, ...]:
     pages: list[PageText] = []
     for index, page in enumerate(source_pages, start=1):
         try:
-            text = page.extract_text().strip() if _supported_page_fonts(page) else ""
-            if "\ufffd" in text:
+            text = page.extract_text().strip()
+            if not page_text_is_trustworthy(page, text):
                 text = ""
         except (PdfReadError, UnicodeError, ValueError, KeyError, TypeError, NotImplementedError):
             text = ""
         pages.append(PageText(page=index, text=text, has_text_layer=bool(text)))
     return tuple(pages) or (PageText(page=1, text="", has_text_layer=False),)
-
-
-def _supported_page_fonts(page: object) -> bool:
-    from pypdf import PageObject
-    from pypdf._codecs import adobe_glyphs, charset_encoding
-
-    assert isinstance(page, PageObject)
-    resources = page.get("/Resources", {})
-    if hasattr(resources, "get_object"):
-        resources = resources.get_object()
-    fonts = resources.get("/Font", {})
-    if hasattr(fonts, "get_object"):
-        fonts = fonts.get_object()
-    for reference in fonts.values():
-        font = reference.get_object()
-        # ToUnicode is the authoritative font-to-Unicode map when present.
-        if font.get("/ToUnicode") is not None:
-            continue
-        encoding = font.get("/Encoding", "/StandardEncoding")
-        if hasattr(encoding, "get_object"):
-            encoding = encoding.get_object()
-        if isinstance(encoding, str):
-            if encoding not in charset_encoding:
-                return False
-        elif isinstance(encoding, dict):
-            if encoding.get("/BaseEncoding", "/StandardEncoding") not in charset_encoding:
-                return False
-            if any(
-                isinstance(value, str) and value not in adobe_glyphs
-                for value in encoding.get("/Differences", [])
-            ):
-                return False
-        else:
-            return False
-    return True
 
 
 def _fontless_ascii_pages(data: bytes) -> tuple[PageText, ...]:
