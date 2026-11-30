@@ -9,8 +9,8 @@ import os
 import re
 import zlib
 from collections.abc import Iterable, Mapping, Sequence
-from importlib.resources import files
 from dataclasses import dataclass
+from importlib.resources import files
 from io import BytesIO
 from pathlib import Path, PurePosixPath
 from typing import Any, Literal
@@ -297,7 +297,7 @@ def _run_file(run: Path, relative: str) -> bytes:
         raise ValueError(f"missing or unreadable ingest artifact: {relative}") from exc
 
 
-def load_section_ingest(run_dir: Path) -> tuple[dict[str, str], DocumentSections]:
+def load_section_ingest(run_dir: Path) -> tuple[dict[str, str], DocumentSections, dict[str, Segment]]:
     """Validate a persisted PDF ingest, including every manifested artifact.
 
     No parsing, OCR, network or native helper runs here. Legacy runs without a
@@ -350,6 +350,7 @@ def load_section_ingest(run_dir: Path) -> tuple[dict[str, str], DocumentSections
     if not isinstance(rows, list) or not rows:
         raise ValueError("invalid empty segments payload")
     segments: list[Segment] = []
+    segment_index: dict[str, Segment] = {}
     last_page = 1
     for order, row in enumerate(rows, start=1):
         try:
@@ -371,12 +372,13 @@ def load_section_ingest(run_dir: Path) -> tuple[dict[str, str], DocumentSections
             raise ValueError("invalid segment content/order binding")
         last_page = segment.page
         segments.append(segment)
+        segment_index[segment.segment_id] = segment
     binding = {
         "source_sha256": digest,
         "segments_sha256": sha256_bytes(segment_bytes),
         "manifest_sha256": sha256_bytes(manifest_bytes),
     }
-    return binding, build_section_tree(segments, source_sha256=digest)
+    return binding, build_section_tree(segments, source_sha256=digest), segment_index
 
 
 def unassigned_diagnostics(doc: DocumentSections) -> dict[str, Any]:
@@ -392,8 +394,8 @@ def _section_comparison(
 ) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
     if isinstance(threshold, bool) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError("threshold must be finite and between 0 and 1")
-    original, left = load_section_ingest(original_run)
-    modified, right = load_section_ingest(modified_run)
+    original, left, _ = load_section_ingest(original_run)
+    modified, right, _ = load_section_ingest(modified_run)
     identity = {
         "schema_version": "comparison-identity/v1",
         "mode": SECTION_PAIRING_MODE,
@@ -541,20 +543,6 @@ def _catalog_bindings() -> dict[str, str]:
     }
 
 
-def _load_ingest_segment_index(run_dir: Path) -> dict[str, Segment]:
-    run = run_dir.expanduser().resolve()
-    segment_bytes = _run_file(run, SEGMENTS_FILENAME)
-    payload = _json_object(segment_bytes, "segments payload")
-    rows = payload.get("segments")
-    if not isinstance(rows, list):
-        raise ValueError("invalid segments payload")
-    index: dict[str, Segment] = {}
-    for row in rows:
-        segment = Segment(**row)
-        index[segment.segment_id] = segment
-    return index
-
-
 def _evidence_pages(segment_ids: Sequence[str], segments: Mapping[str, Segment]) -> list[int]:
     return sorted({segments[segment_id].page - 1 for segment_id in segment_ids})
 
@@ -643,10 +631,8 @@ def _section_classified(
 ) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
     if isinstance(threshold, bool) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError("threshold must be finite and between 0 and 1")
-    original, left = load_section_ingest(original_run)
-    modified, right = load_section_ingest(modified_run)
-    left_segments = _load_ingest_segment_index(original_run)
-    right_segments = _load_ingest_segment_index(modified_run)
+    original, left, left_segments = load_section_ingest(original_run)
+    modified, right, right_segments = load_section_ingest(modified_run)
     identity = {
         "schema_version": "comparison-identity/v1",
         "mode": SECTION_CLASSIFIED_MODE,
@@ -804,11 +790,11 @@ def load_classified_section_comparison(
             or sha256_bytes(_canonical_bytes(identity)) != record["identity_sha256"]
         ):
             raise ValueError("comparison input tamper: source/segments/manifest/options mismatch")
-        if classifications != record["classifications"]:
+        if _canonical_bytes(classifications) != _canonical_bytes(record["classifications"]):
             raise ValueError("comparison classification tamper or unsupported engine version")
-        if unresolved != record["unresolved"]:
+        if _canonical_bytes(unresolved) != _canonical_bytes(record["unresolved"]):
             raise ValueError("comparison unresolved pairing tamper")
-        if unassigned != record["unassigned"]:
+        if _canonical_bytes(unassigned) != _canonical_bytes(record["unassigned"]):
             raise ValueError("comparison unassigned-text diagnostics tamper")
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("invalid comparison artifact structure") from exc

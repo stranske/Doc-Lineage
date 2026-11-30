@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import json
 import os
 import re
@@ -22,8 +21,8 @@ from doc_lineage.blackline import (
     create_classified_section_comparison,
     load_classified_section_comparison,
 )
-from doc_lineage.identity import sha256_bytes
 from doc_lineage.compare.classify import load_class_catalog, load_tier_catalog
+from doc_lineage.identity import sha256_bytes
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -173,7 +172,6 @@ def test_unknown_absence_deliberate_dropped_break_fails(
     assert _row_by_section(record, "3")["change_type"] == "UNKNOWN_ABSENCE"
 
     import doc_lineage.compare.classify as classify_mod
-    import doc_lineage.compare.silence as silence_mod
 
     original_infer = classify_mod._infer_change_type
 
@@ -292,6 +290,26 @@ def test_lookup_rejects_tamper_before_output(
     assert result.returncode == 1, result.stdout
     assert result.stdout == ""
     assert expected in result.stderr
+    assert "Traceback" not in result.stderr
+    assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
+
+
+def test_lookup_rejects_unresolved_tamper_with_recomputed_checksum(tmp_path: Path) -> None:
+    dup_left, dup_right = make_duplicate_runs(tmp_path / "dup")
+    store = tmp_path / "store"
+    cid = create_classified_section_comparison(dup_left, dup_right, store=store)
+    artifact = store / f"{cid}.json"
+    record = json.loads(artifact.read_bytes())
+    assert record["unresolved"]
+    record["unresolved"][0]["reason"] = "tampered_reason"
+    record.pop("record_sha256", None)
+    record["record_sha256"] = sha256_bytes(blackline._canonical_bytes(record))
+    artifact.write_text(json.dumps(record) + "\n")
+    snapshot = {p.name: p.read_bytes() for p in store.iterdir()}
+    result = cli("lookup-classified-sections", cid, "--store", store, cwd=tmp_path)
+    assert result.returncode == 1, result.stdout
+    assert result.stdout == ""
+    assert "comparison unresolved pairing tamper" in result.stderr
     assert "Traceback" not in result.stderr
     assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
 
