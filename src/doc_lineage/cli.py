@@ -14,7 +14,9 @@ from jsonschema import ValidationError
 
 from doc_lineage.blackline import (
     comparison_store_path,
+    create_classified_section_comparison,
     create_section_comparison,
+    load_classified_section_comparison,
     load_comparison_record,
     load_section_comparison,
     write_comparison_record,
@@ -45,6 +47,24 @@ def build_parser() -> argparse.ArgumentParser:
     lookup.add_argument("--original-run", type=Path)
     lookup.add_argument("--modified-run", type=Path)
     lookup.add_argument("--threshold", type=float)
+
+    classify = subparsers.add_parser(
+        "classify-sections",
+        help="Classify paired sections from two persisted PDF ingests.",
+    )
+    classify.add_argument("original_run", type=Path)
+    classify.add_argument("modified_run", type=Path)
+    classify.add_argument("--store", type=Path, required=True)
+    classify.add_argument("--threshold", type=float, default=0.8)
+    lookup_classified = subparsers.add_parser(
+        "lookup-classified-sections",
+        help="Validate and replay a classified section comparison ID.",
+    )
+    lookup_classified.add_argument("comparison_id")
+    lookup_classified.add_argument("--store", type=Path, required=True)
+    lookup_classified.add_argument("--original-run", type=Path)
+    lookup_classified.add_argument("--modified-run", type=Path)
+    lookup_classified.add_argument("--threshold", type=float)
 
     ingest = subparsers.add_parser(
         "ingest",
@@ -241,6 +261,37 @@ def main(argv: Sequence[str] | None = None) -> int:
                         )
             else:
                 record = load_section_comparison(
+                    args.comparison_id,
+                    store=args.store,
+                    original_run=args.original_run,
+                    modified_run=args.modified_run,
+                    threshold=args.threshold,
+                )
+                print(json.dumps(record, sort_keys=True, allow_nan=False))
+        except (OSError, ValueError) as exc:
+            print(f"doc-lineage {args.command}: {exc}", file=sys.stderr)
+            return 1
+        return 0
+    if args.command in {"classify-sections", "lookup-classified-sections"}:
+        try:
+            if args.command == "classify-sections":
+                comparison_id = create_classified_section_comparison(
+                    args.original_run, args.modified_run, store=args.store, threshold=args.threshold
+                )
+                print(comparison_id)
+                published = args.store.expanduser() / f"{comparison_id}.json"
+                record = json.loads(published.read_bytes())
+                for role, diagnostics in record["unassigned"].items():
+                    if diagnostics["unassigned_char_count"] > 0:
+                        print(
+                            f"doc-lineage classify-sections: warning: {role} run has "
+                            f"{diagnostics['unassigned_char_count']} unassigned character(s) "
+                            f"outside any numbered section in segment(s) "
+                            f"{', '.join(diagnostics['unassigned_segment_ids'])}",
+                            file=sys.stderr,
+                        )
+            else:
+                record = load_classified_section_comparison(
                     args.comparison_id,
                     store=args.store,
                     original_run=args.original_run,

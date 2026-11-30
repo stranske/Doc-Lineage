@@ -1,10 +1,21 @@
 # Persisted PDF section pairing
 
-This local command pairs numbered sections from **extracted PDF text**. It does
-not classify text differences, establish semantic supersession, convert PDF to
-DOCX, or produce native DOCX tracked changes. Duplicate IDs, unmatched sections
-and low-confidence headers still require manual review through the existing
-`build_section_tree` / `align_sections` engine.
+This document covers two **extracted-PDF text** modes. Neither establishes
+semantic supersession, converts PDF to DOCX, or produces native DOCX tracked
+changes.
+
+**Alignment-only (`pair-sections`).** Pairs numbered sections only. It does not
+classify text differences. Duplicate IDs, unmatched sections and low-confidence
+headers require manual review through `build_section_tree` / `align_sections`.
+
+**Classified (`classify-sections`).** Reuses the same pairing engine, then applies
+packaged segment classes and tiers (`segment_classes.json`,
+`segment_tiers.json`) plus the silence invariant on unambiguous pairs. Successful
+rows carry change type, tier, segment IDs and zero-based evidence pages.
+Duplicate section IDs and low-confidence pairings stay in an explicit
+`unresolved` list with provenance — no automatic classification across them.
+Uniquely identified prior-only sections become `UNKNOWN_ABSENCE` (never
+`DROPPED` without explicit removal evidence).
 
 ```bash
 python -m doc_lineage.cli ingest before.pdf --output before --no-docling --no-ocr
@@ -17,19 +28,31 @@ python -m doc_lineage.cli lookup-section-pairing cmp_<32 lowercase hex> \
   --store comparisons --original-run before --modified-run after --threshold 0.8
 ```
 
+Classified mode:
+
+```bash
+python -m doc_lineage.cli classify-sections before after --store comparisons
+# stdout: cmp_<32 lowercase hex>
+python -m doc_lineage.cli lookup-classified-sections cmp_<32 lowercase hex> \
+  --store comparisons
+```
+
 `--no-docling --no-ocr` selects the standard offline text path. Pairing and
 lookup load persisted bytes only; they never invoke OCR, converters, Office,
 native helpers, model downloads, or a service. Partial text coverage remains
 recorded in the bound segments artifact; pairing does not certify complete PDF
 coverage. Pages and section recognition retain the ingest backend's limits.
 
-The Python API is `create_section_comparison(original_run, modified_run,
-store=Path(...), threshold=0.8)` and `load_section_comparison(id,
-store=Path(...), original_run=None, modified_run=None, threshold=None)` in
+The Python API is `create_section_comparison` / `load_section_comparison` and
+`create_classified_section_comparison` / `load_classified_section_comparison` in
 `doc_lineage.blackline`. Creation returns the opaque ID. Lookup returns the
 validated record and has no write operation. Supplying one asserted run requires
 supplying both. Threshold must be finite and within [0, 1]. Omitted lookup
-threshold reuses the recorded threshold.
+threshold reuses the recorded threshold. Classified records use
+`section-classified-comparison/v1`, bind catalog SHA-256 digests, and fail lookup
+when classifications or unresolved rows do not replay. Alignment-only
+`section-pairing-comparison/v1` records are rejected by classified lookup and
+vice versa.
 
 ## Section heading grammar (`section-id/v2`)
 

@@ -9,6 +9,7 @@ Document lineage and blackline engine for recurring investment documents.
 | Ingest (+ optional OCR) | shipped | `ingest` | [Ingest (M1)](#ingest-m1) |
 | DOCX tracked-changes export | shipped | `export-docx`, `create-comparison` | [DOCX tracked-changes export](#docx-tracked-changes-export), [Comparison records](#comparison-records) |
 | PDF section pairing | shipped | `pair-sections`, `lookup-section-pairing` | [Persisted PDF section pairing](#persisted-pdf-section-pairing), [section-pairing contract](docs/section-pairing.md) |
+| PDF section classification | shipped | `classify-sections`, `lookup-classified-sections` | [Persisted PDF section pairing](#persisted-pdf-section-pairing), [section-pairing contract](docs/section-pairing.md) |
 | Legal variable extraction | partial | `extract-variables` | documented management-fee forms only; [extraction coverage](docs/contracts/tracked-variable-v1.md#extraction-coverage) |
 | Fact-key map export | shipped | `export-fact-key-map` | [fact-key map](docs/fact-key-map.md) |
 | EDGAR EX-10 harvest | shipped | `harvest-edgar` | `src/doc_lineage/harvest/` (fixture-backed offline harvest) |
@@ -83,10 +84,21 @@ artifact. `doc-lineage lookup-section-pairing <opaque-id> --store comparisons`
 revalidates original bytes, manifests, segments, order and options before replay.
 New ingests retain manifested original snapshots; legacy runs need re-ingest
 into new directories. See [commands, API and replay contract](docs/section-pairing.md).
-This is section alignment with manual review for ambiguous/unmatched sections;
-it does not classify text differences, confirm supersession or produce a DOCX
-package. Section pairing produces no DOCX output. DOCX export by comparison ID is
-a separate, shipped mode; see [Comparison records](#comparison-records).
+This **alignment-only** mode pairs numbered sections with manual review for
+ambiguous or unmatched sections. It does not classify text differences, confirm
+supersession, or produce a DOCX package.
+
+Use `doc-lineage classify-sections before-run after-run --store comparisons` for
+the **classified** mode: same section-ID pairing engine, plus packaged
+`VERBATIM` / `NEAR_VERBATIM` / `REVISED` / `NEW` / `DROPPED` / `UNKNOWN_ABSENCE`
+classes, T1–T3 tiers from `segment_classes.json`, and the silence invariant on
+unambiguous pairs. Duplicate section IDs and low-confidence headers remain
+explicit `manual_review` rows with segment and zero-based page provenance, not
+automatic cross-version classifications. `doc-lineage lookup-classified-sections
+<opaque-id> --store comparisons` replays bindings, catalogs and classifications
+before printing JSON. Neither mode converts PDF to DOCX or produces a Word
+package. DOCX export by comparison ID is a separate, shipped mode; see
+[Comparison records](#comparison-records).
 
 ## Intent
 

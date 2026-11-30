@@ -1,0 +1,307 @@
+"""CLI classified section comparison: ingest → classify → lookup replay."""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+from typing import Any
+
+import pytest
+from reportlab.pdfgen import canvas
+
+import doc_lineage.blackline as blackline
+from doc_lineage.blackline import (
+    DocumentSections,
+    Section,
+    create_classified_section_comparison,
+    load_classified_section_comparison,
+)
+from doc_lineage.identity import sha256_bytes
+from doc_lineage.compare.classify import load_class_catalog, load_tier_catalog
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def cli(*args: object, cwd: Path) -> subprocess.CompletedProcess[str]:
+    env = {**os.environ, "PYTHONPATH": str(ROOT / "src")}
+    return subprocess.run(
+        [sys.executable, "-m", "doc_lineage.cli", *map(str, args)],
+        env=env,
+        cwd=cwd,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def make_classified_runs(root: Path) -> tuple[Path, Path]:
+    root.mkdir(parents=True, exist_ok=True)
+    for name, fee, headings in [
+        ("before", "two", ["1. FEES", "2. TERM", "3. NOTICE"]),
+        ("after", "three", ["1. FEES", "2. TERM", "4. TAXES"]),
+    ]:
+        source = root / f"{name}.pdf"
+        pdf = canvas.Canvas(str(source), invariant=1)
+        for header in headings:
+            pdf.drawString(72, 720, header)
+            if header.startswith("1."):
+                pdf.drawString(72, 700, f"The management fee is {fee} percent.")
+            elif header.startswith("2."):
+                pdf.drawString(72, 700, "The term is five years.")
+            else:
+                pdf.drawString(72, 700, f"The fee is {fee} percent.")
+            pdf.showPage()
+        pdf.save()
+        before = source.read_bytes()
+        result = cli(
+            "ingest", source, "--output", root / name, "--no-docling", "--no-ocr", cwd=root
+        )
+        assert result.returncode == 0, result.stderr
+        assert source.read_bytes() == before
+        source.unlink()
+    return root / "before", root / "after"
+
+
+def make_duplicate_runs(root: Path) -> tuple[Path, Path]:
+    """Pairing-only duplicate-ID control fixture (same as comparison CLI regression)."""
+    root.mkdir(parents=True, exist_ok=True)
+    for name, fee, headings in [
+        ("before", "two", ["1. FEES", "2. TERM", "2. TERM", "3. NOTICE"]),
+        ("after", "three", ["1. FEES", "2. TERM", "4. TAXES"]),
+    ]:
+        source = root / f"{name}.pdf"
+        pdf = canvas.Canvas(str(source), invariant=1)
+        for header in headings:
+            pdf.drawString(72, 720, header)
+            pdf.drawString(72, 700, f"The fee is {fee} percent.")
+            pdf.showPage()
+        pdf.save()
+        result = cli(
+            "ingest", source, "--output", root / name, "--no-docling", "--no-ocr", cwd=root
+        )
+        assert result.returncode == 0, result.stderr
+        source.unlink()
+    return root / "before", root / "after"
+
+
+def _row_by_section(record: dict[str, Any], section_id: str) -> dict[str, Any]:
+    for row in record["classifications"]:
+        if row["section_id"] == section_id:
+            return row
+    raise AssertionError(f"missing classified row for section {section_id}")
+
+
+def _unresolved_for(record: dict[str, Any], section_id: str) -> list[dict[str, Any]]:
+    return [row for row in record["unresolved"] if row["section_id"] == section_id]
+
+
+@pytest.fixture
+def classified_runs(tmp_path: Path) -> tuple[Path, Path]:
+    return make_classified_runs(tmp_path)
+
+
+def test_independent_classify_lookup_replay(
+    classified_runs: tuple[Path, Path], tmp_path: Path
+) -> None:
+    left, right = classified_runs
+    store = tmp_path / "store"
+    result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    cid = result.stdout.strip()
+    assert re.fullmatch(r"cmp_[0-9a-f]{32}", cid)
+    artifact = store / f"{cid}.json"
+    raw = artifact.read_bytes()
+    record = json.loads(raw)
+    assert record["schema_version"] == "section-classified-comparison/v1"
+    assert record["identity"]["options"]["classification_engine"] == "segment-classify/v1"
+    assert record["identity"]["catalogs"]["segment_classes_sha256"]
+    classes = load_class_catalog()
+    tiers = load_tier_catalog()
+
+    fee = _row_by_section(record, "1")
+    assert fee["change_type"] in {"REVISED", "NEAR_VERBATIM"}
+    assert fee["tier"] == classes.tier_for(fee["change_type"])
+    assert fee["tier_label"] == tiers.label_for(fee["tier"])
+    assert fee["left_segment_ids"] and fee["right_segment_ids"]
+    assert fee["left_evidence_pages"] == [0]
+    assert fee["right_evidence_pages"] == [0]
+
+    term = _row_by_section(record, "2")
+    assert term["change_type"] == "VERBATIM"
+    assert term["tier"] == classes.tier_for("VERBATIM")
+    assert term["left_evidence_pages"] == [1]
+    assert term["right_evidence_pages"] == [1]
+
+    notice = _row_by_section(record, "3")
+    assert notice["change_type"] == "UNKNOWN_ABSENCE"
+    assert notice["tier"] == classes.tier_for("UNKNOWN_ABSENCE")
+    assert notice["left_segment_ids"] and not notice["right_segment_ids"]
+    assert notice["left_evidence_pages"] == [2]
+    assert notice["right_evidence_pages"] == []
+
+    taxes = _row_by_section(record, "4")
+    assert taxes["change_type"] == "NEW"
+    assert not taxes["left_segment_ids"] and taxes["right_segment_ids"]
+    assert taxes["right_evidence_pages"] == [2]
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    replay = cli("lookup-classified-sections", cid, "--store", store, cwd=elsewhere)
+    assert replay.returncode == 0, replay.stderr
+    assert json.loads(replay.stdout) == record
+    assert artifact.read_bytes() == raw, "LOOKUP_MUST_NOT_REWRITE"
+    relocated = tmp_path / "moved"
+    relocated.mkdir()
+    for directory in [left, right, store]:
+        shutil.move(str(directory), relocated / directory.name)
+    assert load_classified_section_comparison(cid, store=relocated / "store") == record
+
+
+def test_unknown_absence_deliberate_dropped_break_fails(
+    classified_runs: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    left, right = classified_runs
+    store = tmp_path / "store"
+    cid = create_classified_section_comparison(left, right, store=store)
+    record = load_classified_section_comparison(cid, store=store)
+    assert _row_by_section(record, "3")["change_type"] == "UNKNOWN_ABSENCE"
+
+    import doc_lineage.compare.classify as classify_mod
+    import doc_lineage.compare.silence as silence_mod
+
+    original_infer = classify_mod._infer_change_type
+
+    def force_dropped(pair: classify_mod.SegmentPair) -> str:
+        if pair.prior_text and not pair.current_text:
+            return "DROPPED"
+        return original_infer(pair)
+
+    monkeypatch.setattr(classify_mod, "_infer_change_type", force_dropped)
+    monkeypatch.setattr(
+        blackline,
+        "apply_silence_invariant",
+        lambda classified, **kwargs: classified,
+    )
+    broken_id = create_classified_section_comparison(left, right, store=store)
+    broken = json.loads((store / f"{broken_id}.json").read_bytes())
+    with pytest.raises(AssertionError):
+        assert _row_by_section(broken, "3")["change_type"] == "UNKNOWN_ABSENCE"
+
+
+def test_duplicate_and_low_confidence_stay_unresolved(
+    classified_runs: tuple[Path, Path], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    dup_left, dup_right = make_duplicate_runs(tmp_path / "dup")
+    store = tmp_path / "store"
+    cid = create_classified_section_comparison(dup_left, dup_right, store=store)
+    record = load_classified_section_comparison(cid, store=store)
+    dup_rows = _unresolved_for(record, "2")
+    assert len(dup_rows) >= 1
+    assert all(row["reason"] == "duplicate_section_id" for row in dup_rows)
+    assert dup_rows[0]["left_segment_ids"] or dup_rows[0]["right_segment_ids"]
+    assert not any(row["section_id"] == "2" for row in record["classifications"])
+
+    left, right = classified_runs
+    original_build = blackline.build_section_tree
+    call = {"count": 0}
+
+    def low_confidence_tree(segments, *, source_sha256: str) -> DocumentSections:
+        doc = original_build(segments, source_sha256=source_sha256)
+        call["count"] += 1
+        if call["count"] == 1:
+            sections = tuple(
+                Section(
+                    section_id=section.section_id,
+                    title=section.title,
+                    header_confidence=0.2 if section.section_id == "1" else section.header_confidence,
+                    segment_ids=section.segment_ids,
+                    text=section.text,
+                )
+                for section in doc.sections
+            )
+            return DocumentSections(
+                source_sha256=doc.source_sha256,
+                sections=sections,
+                unassigned_char_count=doc.unassigned_char_count,
+                unassigned_segment_ids=doc.unassigned_segment_ids,
+            )
+        return doc
+
+    monkeypatch.setattr(blackline, "build_section_tree", low_confidence_tree)
+    store_low = tmp_path / "store-low"
+    cid_low = create_classified_section_comparison(left, right, store=store_low, threshold=0.8)
+    low_record = json.loads((store_low / f"{cid_low}.json").read_bytes())
+    low_rows = [
+        row for row in low_record["unresolved"] if row["reason"] == "low_header_confidence"
+    ]
+    assert any(row["section_id"] == "1" for row in low_rows)
+    assert not any(row["section_id"] == "1" for row in low_record["classifications"])
+
+
+@pytest.mark.parametrize(
+    "failure",
+    ["unknown", "path", "order", "options", "record", "classifications", "checksum", "binding"],
+)
+def test_lookup_rejects_tamper_before_output(
+    classified_runs: tuple[Path, Path], tmp_path: Path, failure: str
+) -> None:
+    left, right = classified_runs
+    store = tmp_path / "store"
+    cid = create_classified_section_comparison(left, right, store=store)
+    artifact = store / f"{cid}.json"
+    selection = cid
+    extra: list[object] = []
+    expected = ""
+    if failure == "unknown":
+        selection, expected = "cmp_" + "f" * 32, "unknown comparison ID"
+    elif failure == "path":
+        selection, expected = str(artifact), "not a comparison ID"
+    elif failure == "order":
+        extra, expected = ["--original-run", right, "--modified-run", left], "source order mismatch"
+    elif failure == "options":
+        extra, expected = ["--threshold", "0.5"], "pairing options mismatch"
+    elif failure == "binding":
+        source = next(left.glob("source-*.bin"))
+        source.write_bytes(source.read_bytes() + b"\n")
+        expected = "hash/size mismatch"
+    elif failure == "record":
+        record = json.loads(artifact.read_bytes())
+        record["identity"]["mode"] = "native-docx"
+        artifact.write_text(json.dumps(record))
+        expected = "artifact tamper"
+    elif failure == "checksum":
+        record = json.loads(artifact.read_bytes())
+        record["classifications"][0]["tier"] = "T9"
+        record.pop("record_sha256", None)
+        record["record_sha256"] = sha256_bytes(blackline._canonical_bytes(record))
+        artifact.write_text(json.dumps(record) + "\n")
+        expected = "classification tamper"
+    else:
+        record = json.loads(artifact.read_bytes())
+        record["classifications"] = []
+        artifact.write_text(json.dumps(record))
+        expected = "artifact tamper"
+    snapshot = {p.name: p.read_bytes() for p in store.iterdir()}
+    result = cli("lookup-classified-sections", selection, "--store", store, *extra, cwd=tmp_path)
+    assert result.returncode == 1, result.stdout
+    assert result.stdout == ""
+    assert expected in result.stderr
+    assert "Traceback" not in result.stderr
+    assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
+
+
+def test_pairing_loader_rejects_classified_schema(
+    classified_runs: tuple[Path, Path], tmp_path: Path
+) -> None:
+    left, right = classified_runs
+    store = tmp_path / "store"
+    cid = create_classified_section_comparison(left, right, store=store)
+    result = cli("lookup-section-pairing", cid, "--store", store, cwd=tmp_path)
+    assert result.returncode == 1
+    assert "schema" in result.stderr.lower() or "tamper" in result.stderr.lower()
