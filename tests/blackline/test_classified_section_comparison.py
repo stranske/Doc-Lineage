@@ -217,9 +217,9 @@ def test_duplicate_and_low_confidence_stay_unresolved(
                 Section(
                     section_id=section.section_id,
                     title=section.title,
-                    header_confidence=0.2
-                    if section.section_id == "1"
-                    else section.header_confidence,
+                    header_confidence=(
+                        0.2 if section.section_id == "1" else section.header_confidence
+                    ),
                     segment_ids=section.segment_ids,
                     text=section.text,
                 )
