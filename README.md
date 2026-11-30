@@ -96,8 +96,8 @@ unambiguous pairs. Duplicate section IDs and low-confidence headers remain
 explicit `manual_review` rows with segment and zero-based page provenance, not
 automatic cross-version classifications. `doc-lineage lookup-classified-sections
 <opaque-id> --store comparisons` replays bindings, catalogs and classifications
-before printing JSON. Neither mode converts PDF to DOCX or produces a Word
-package. DOCX export by comparison ID is a separate, shipped mode; see
+before printing JSON. Section pairing produces no DOCX output. DOCX export by
+comparison ID is a separate, shipped mode; see
 [Comparison records](#comparison-records).
 
 ## Intent

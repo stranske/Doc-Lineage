@@ -217,7 +217,9 @@ def test_duplicate_and_low_confidence_stay_unresolved(
                 Section(
                     section_id=section.section_id,
                     title=section.title,
-                    header_confidence=0.2 if section.section_id == "1" else section.header_confidence,
+                    header_confidence=0.2
+                    if section.section_id == "1"
+                    else section.header_confidence,
                     segment_ids=section.segment_ids,
                     text=section.text,
                 )
@@ -235,9 +237,7 @@ def test_duplicate_and_low_confidence_stay_unresolved(
     store_low = tmp_path / "store-low"
     cid_low = create_classified_section_comparison(left, right, store=store_low, threshold=0.8)
     low_record = json.loads((store_low / f"{cid_low}.json").read_bytes())
-    low_rows = [
-        row for row in low_record["unresolved"] if row["reason"] == "low_header_confidence"
-    ]
+    low_rows = [row for row in low_record["unresolved"] if row["reason"] == "low_header_confidence"]
     assert any(row["section_id"] == "1" for row in low_rows)
     assert not any(row["section_id"] == "1" for row in low_record["classifications"])
 

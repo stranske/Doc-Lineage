@@ -297,7 +297,9 @@ def _run_file(run: Path, relative: str) -> bytes:
         raise ValueError(f"missing or unreadable ingest artifact: {relative}") from exc
 
 
-def load_section_ingest(run_dir: Path) -> tuple[dict[str, str], DocumentSections, dict[str, Segment]]:
+def load_section_ingest(
+    run_dir: Path,
+) -> tuple[dict[str, str], DocumentSections, dict[str, Segment]]:
     """Validate a persisted PDF ingest, including every manifested artifact.
 
     No parsing, OCR, network or native helper runs here. Legacy runs without a
@@ -547,9 +549,7 @@ def _evidence_pages(segment_ids: Sequence[str], segments: Mapping[str, Segment])
     return sorted({segments[segment_id].page - 1 for segment_id in segment_ids})
 
 
-def _duplicate_section_id(
-    section_id: str, left: DocumentSections, right: DocumentSections
-) -> bool:
+def _duplicate_section_id(section_id: str, left: DocumentSections, right: DocumentSections) -> bool:
     left_count = sum(1 for section in left.sections if section.section_id == section_id)
     right_count = sum(1 for section in right.sections if section.section_id == section_id)
     return left_count > 1 or right_count > 1
@@ -617,7 +617,9 @@ def classified_row_for(
     }
 
 
-def unresolved_row_for(pair: SectionPair, provenance: dict[str, Any], *, reason: str) -> dict[str, Any]:
+def unresolved_row_for(
+    pair: SectionPair, provenance: dict[str, Any], *, reason: str
+) -> dict[str, Any]:
     """Serialize one pairing row that does not receive automatic classification."""
     return {
         "schema_version": UNRESOLVED_ROW_SCHEMA,
@@ -661,14 +663,14 @@ def _section_classified(
         if pair.section_id in duplicate_ids:
             unresolved.append(unresolved_row_for(pair, provenance, reason="duplicate_section_id"))
             continue
-        if pair.pairing_method == "manual_review" and pair.left is not None and pair.right is not None:
-            unresolved.append(
-                unresolved_row_for(pair, provenance, reason="low_header_confidence")
-            )
-            continue
-        if pair.pairing_method == "manual_review" and (
-            (pair.left is None) ^ (pair.right is None)
+        if (
+            pair.pairing_method == "manual_review"
+            and pair.left is not None
+            and pair.right is not None
         ):
+            unresolved.append(unresolved_row_for(pair, provenance, reason="low_header_confidence"))
+            continue
+        if pair.pairing_method == "manual_review" and ((pair.left is None) ^ (pair.right is None)):
             classified = _classify_pair(pair, tiers=tiers, classes=classes)
             classifications.append(classified_row_for(pair, classified, provenance))
             continue
