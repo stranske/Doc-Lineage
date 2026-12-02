@@ -11,6 +11,7 @@ from doc_lineage.emit.evidence import (
     emit_evidence_object,
     evidence_id_for,
 )
+from doc_lineage.emit.reference_run import emit_reference_run
 
 __all__ = [
     "EVIDENCE_DIRNAME",
@@ -21,5 +22,6 @@ __all__ = [
     "Span",
     "bound_excerpt",
     "emit_evidence_object",
+    "emit_reference_run",
     "evidence_id_for",
 ]
