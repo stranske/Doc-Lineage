@@ -24,6 +24,7 @@ PRODUCER_REPO = "stranske/Doc-Lineage"
 DICTIONARY_VERSION = "1"
 REFERENCE_RUN_TOOL = "doc-lineage-reference-run"
 REFERENCE_RUN_ISSUE = "stranske/Doc-Lineage#231"
+RUN_ENVELOPE_ARTIFACT_ID = "run"
 LOCAL_MANAGEMENT_FEE_KEY = "legal.fees.management_rate"
 FLEET_MANAGEMENT_FEE_KEY = "fees.management_fee_rate"
 CANONICAL_FEE_UNIT = "ratio_per_year"
@@ -330,15 +331,6 @@ def emit_reference_run(
             }
         )
 
-    manifest: dict[str, Any] = {
-        "schema_version": "artifact-manifest/v1",
-        "run_id": run_id,
-        "tool": REFERENCE_RUN_TOOL,
-        "git_sha": None,
-        "artifacts": artifacts,
-    }
-    validate("artifact-manifest-v1", manifest)
-
     unresolved = extracted["unresolved"]
     warnings = [
         {
@@ -373,7 +365,10 @@ def emit_reference_run(
         },
         "outputs": {
             "manifest_ref": "manifest.json",
-            "artifact_ids": [artifact["artifact_id"] for artifact in artifacts],
+            "artifact_ids": [
+                *[artifact["artifact_id"] for artifact in artifacts],
+                RUN_ENVELOPE_ARTIFACT_ID,
+            ],
             "summary": {
                 "evidence_count": len(evidence_ids),
                 "fact_count": len(facts),
@@ -391,6 +386,29 @@ def emit_reference_run(
         "identity_refs": [entity_ref],
     }
     validate("run-contract-v1", run_record)
+    run_bytes = dump_json(run_record)
+
+    artifacts.append(
+        {
+            "artifact_id": RUN_ENVELOPE_ARTIFACT_ID,
+            "name": "run.json",
+            "kind": "envelope",
+            "path": "run.json",
+            "sha256": sha256_bytes(run_bytes),
+            "bytes": len(run_bytes),
+            "media_type": "application/json",
+        }
+    )
+    artifacts.sort(key=lambda artifact: artifact["path"])
+
+    manifest: dict[str, Any] = {
+        "schema_version": "artifact-manifest/v1",
+        "run_id": run_id,
+        "tool": REFERENCE_RUN_TOOL,
+        "git_sha": None,
+        "artifacts": artifacts,
+    }
+    validate("artifact-manifest-v1", manifest)
 
     raw_destination = _validate_destination(raw_destination)
     raw_destination.mkdir(parents=True, exist_ok=True)
@@ -403,9 +421,7 @@ def emit_reference_run(
     manifest_path = _write_bundle_file(
         destination, "manifest.json", dump_json(manifest), created_dirs=created_dirs
     )
-    run_path = _write_bundle_file(
-        destination, "run.json", dump_json(run_record), created_dirs=created_dirs
-    )
+    run_path = _write_bundle_file(destination, "run.json", run_bytes, created_dirs=created_dirs)
 
     return {
         "run_id": run_id,

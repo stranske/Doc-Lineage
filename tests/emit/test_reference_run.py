@@ -175,6 +175,16 @@ def test_facts_json_is_byte_identical_on_rerun(tmp_path: Path) -> None:
         assert (out_a / name).read_bytes() == (out_b / name).read_bytes()
 
 
+def _emitted_bundle_files(out_dir: Path) -> set[str]:
+    emitted: set[str] = set()
+    for path in out_dir.rglob("*"):
+        if path.is_file():
+            rel = path.relative_to(out_dir).as_posix()
+            if rel != "manifest.json":
+                emitted.add(rel)
+    return emitted
+
+
 def test_run_record_conforms(tmp_path: Path) -> None:
     out_dir = tmp_path / "out"
     emit_reference_run(FIXTURE, out_dir, entity_ref=ENTITY_REF, as_of=AS_OF)
@@ -226,6 +236,20 @@ def test_run_record_conforms(tmp_path: Path) -> None:
         facts_entries[0]["sha256"]
         == hashlib.sha256((out_dir / "facts.json").read_bytes()).hexdigest()
     )
+
+    manifest_paths = [entry["path"] for entry in manifest["artifacts"]]
+    assert len(manifest_paths) == len(set(manifest_paths))
+    assert set(manifest_paths) == _emitted_bundle_files(out_dir)
+
+    for entry in manifest["artifacts"]:
+        on_disk = out_dir / entry["path"]
+        disk_bytes = on_disk.read_bytes()
+        assert entry["sha256"] == hashlib.sha256(disk_bytes).hexdigest()
+        assert entry["bytes"] == len(disk_bytes)
+
+    run_entries = [entry for entry in manifest["artifacts"] if entry["path"] == "run.json"]
+    assert len(run_entries) == 1
+    assert run_entries[0]["kind"] == "envelope"
 
 
 def test_single_rate_fee_omits_step_fields(tmp_path: Path) -> None:
