@@ -11,6 +11,7 @@ Document lineage and blackline engine for recurring investment documents.
 | PDF section pairing | shipped | `pair-sections`, `lookup-section-pairing` | [Persisted PDF section pairing](#persisted-pdf-section-pairing), [section-pairing contract](docs/section-pairing.md) |
 | PDF section classification | shipped | `classify-sections`, `lookup-classified-sections` | [Persisted PDF section pairing](#persisted-pdf-section-pairing), [section-pairing contract](docs/section-pairing.md) |
 | Legal variable extraction | partial | `extract-variables` | documented management-fee forms only; [extraction coverage](docs/contracts/tracked-variable-v1.md#extraction-coverage) |
+| Reference run | shipped | `reference-run` | [Reference run](#reference-run) |
 | Fact-key map export | shipped | `export-fact-key-map` | [fact-key map](docs/fact-key-map.md) |
 | EDGAR EX-10 harvest | shipped | `harvest-edgar` | `src/doc_lineage/harvest/` (fixture-backed offline harvest) |
 | Legal clause vocabulary | shipped | library (`doc_lineage.vocab`) | [Interoperability](#interoperability) |
@@ -21,6 +22,31 @@ Document lineage and blackline engine for recurring investment documents.
 Gaps and fidelity limits remain in the linked sections (for example PDF text compare vs DOCX blackline).
 
 **Issue #115 scope and verification:** status-paragraph accuracy only — no runtime feature work, and library-only `compare` / `mutations` / `emit` / blackline helpers are not claimed as top-level CLI deliveries. Observable check: `python -m pytest tests/test_repo_hygiene.py -q` (nonzero collection; status and deliberate-break assertions pass). Deliberate-break: replacing this Status block with the pre-#115 unimplemented-engine paragraph fails `test_readme_mentions_every_cli_subcommand`; restoring this block restores a green run. A second control replaces the Status block with a CLI-name-only prose paragraph (no shipped/partial markers or markdown links) and fails the same test until restored.
+
+## Reference run
+
+Emit a fleet-layout reference run for the synthetic LPA fixture:
+
+```bash
+doc-lineage reference-run tests/fixtures/synthetic_lpa.pdf \
+  --output artifacts/reference \
+  --entity-ref fund:summit_arc_special_situations \
+  --as-of 2024-06-30
+# or via the conformance wrapper:
+./scripts/emit_reference_run.sh artifacts/reference
+```
+
+The output folder contains `run.json` (`run-contract/v1`), `manifest.json` (`artifact-manifest/v1`),
+`facts.json` (`fact-set/v1`), one root-level `evidence-<evidence_id>.json` per fact, and
+`source/<filename>`. Existing `ingest`, `extract-variables`, and `export-fact-key-map` outputs are
+unchanged.
+
+Each management-fee fact in `facts.json` carries canonical typed fields:
+- `value` and `unit`: annual fee as a decimal ratio (`0.0175` for 1.75%, `unit: "ratio_per_year"`),
+  computed with `decimal.Decimal` alongside `as_reported_value` / `as_reported_unit`.
+- `as_of`: caller-supplied ISO date (`YYYY-MM-DD`).
+- `step` and `step_label`: zero-based schedule index and period text for stepped fees (omitted for a
+  single-rate fee).
 
 ## DOCX tracked-changes export
 

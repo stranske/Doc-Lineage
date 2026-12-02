@@ -21,6 +21,7 @@ from doc_lineage.blackline import (
     load_section_comparison,
     write_comparison_record,
 )
+from doc_lineage.emit.reference_run import emit_reference_run
 from doc_lineage.export import export_docx_redline
 from doc_lineage.export.fact_key_map import export_fact_key_map
 from doc_lineage.extract.variables import publish_variables
@@ -149,6 +150,24 @@ def build_parser() -> argparse.ArgumentParser:
     )
     variables.add_argument(
         "--output", type=Path, required=True, help="New output directory to create."
+    )
+
+    reference_run = subparsers.add_parser(
+        "reference-run",
+        help="Run ingest and management-fee extraction and write a fleet-layout reference run.",
+    )
+    reference_run.add_argument("source", type=Path, help="Source document to ingest and extract.")
+    reference_run.add_argument(
+        "--output",
+        type=Path,
+        required=True,
+        help="Output directory for the fleet-layout reference run.",
+    )
+    reference_run.add_argument(
+        "--entity-ref", required=True, help="Canonical entity ID from your identity authority."
+    )
+    reference_run.add_argument(
+        "--as-of", required=True, help="As-of date for emitted facts (YYYY-MM-DD)."
     )
 
     harvest = subparsers.add_parser(
@@ -323,6 +342,21 @@ def main(argv: Sequence[str] | None = None) -> int:
             return 1
         print(f"manifest: {manifest}")
         print(f"unresolved: {manifest.parent / 'unresolved.json'}")
+        return 0
+    if args.command == "reference-run":
+        try:
+            reference_result = emit_reference_run(
+                args.source,
+                args.output,
+                entity_ref=args.entity_ref,
+                as_of=args.as_of,
+            )
+        except (OSError, ValueError) as exc:
+            print(f"doc-lineage reference-run: {exc}", file=sys.stderr)
+            return 1
+        print(f"run: {reference_result['run_path']}")
+        print(f"manifest: {reference_result['manifest_path']}")
+        print(f"facts: {reference_result['facts_path']}")
         return 0
     if args.command == "export-fact-key-map":
         try:

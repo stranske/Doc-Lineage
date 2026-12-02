@@ -1,0 +1,14 @@
+[
+  {
+    "page": 0,
+    "step": 0,
+    "step_label": "Commitment Period",
+    "value": 0.0175
+  },
+  {
+    "page": 0,
+    "step": 1,
+    "step_label": "thereafter",
+    "value": 0.0125
+  }
+]
