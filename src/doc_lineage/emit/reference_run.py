@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.metadata
 import json
+import os
 import platform
 import re
 import sys
@@ -132,6 +133,57 @@ def _fact_sort_key(fact: dict[str, Any]) -> tuple[str, str, str, int]:
     )
 
 
+def _validate_destination(out_dir: Path) -> Path:
+    """Validate that ``out_dir`` is not a symlink and, if existing, is an empty directory."""
+    raw_destination = Path(out_dir).expanduser()
+    if raw_destination.is_symlink():
+        raise ValueError("reference run output directory must not be a symlink")
+    if raw_destination.exists():
+        if not raw_destination.is_dir():
+            raise ValueError("reference run output path must be a directory")
+        entries = list(raw_destination.iterdir())
+        for entry in entries:
+            if entry.is_symlink():
+                raise ValueError(
+                    f"reference run output directory must not contain symlinks: {entry.name}"
+                )
+        if entries:
+            raise ValueError("reference run output directory must be empty")
+    return raw_destination
+
+
+def _write_bundle_file(
+    destination: Path,
+    rel_path: str,
+    data: bytes,
+    *,
+    created_dirs: set[Path],
+) -> Path:
+    parts = Path(rel_path).parts
+    if not parts or any(part in {"", ".", ".."} for part in parts) or Path(rel_path).is_absolute():
+        raise ValueError(f"reference run output path must be relative: {rel_path!r}")
+
+    current = destination
+    for part in parts[:-1]:
+        current = current / part
+        if current.is_symlink():
+            raise ValueError(
+                f"reference run output directory component must not be a symlink: {part}"
+            )
+        if current not in created_dirs:
+            current.mkdir(exist_ok=False)
+            created_dirs.add(current)
+
+    target = current / parts[-1]
+    if target.is_symlink():
+        raise ValueError(f"reference run output file must not be a symlink: {rel_path}")
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(target, flags, 0o644)
+    with os.fdopen(descriptor, "wb") as handle:
+        handle.write(data)
+    return target
+
+
 def emit_reference_run(
     source: Path,
     out_dir: Path,
@@ -141,6 +193,7 @@ def emit_reference_run(
 ) -> dict[str, Any]:
     """Ingest ``source``, extract management-fee steps, and write a fleet-layout run folder."""
     validated_as_of = _validate_as_of(as_of)
+    raw_destination = _validate_destination(out_dir)
     source_path = Path(source).expanduser().resolve()
 
     with tempfile.TemporaryDirectory(prefix="doc-lineage-ref-") as tmp_dir:
@@ -339,25 +392,20 @@ def emit_reference_run(
     }
     validate("run-contract-v1", run_record)
 
-    destination = Path(out_dir).expanduser().resolve()
-    if destination.is_symlink():
-        raise ValueError("reference run output directory must not be a symlink")
-    destination.mkdir(parents=True, exist_ok=True)
+    raw_destination = _validate_destination(raw_destination)
+    raw_destination.mkdir(parents=True, exist_ok=True)
+    destination = raw_destination.resolve()
+    created_dirs: set[Path] = {destination}
 
     for rel_path, data in sorted(files.items()):
-        target = destination / rel_path
-        target.parent.mkdir(parents=True, exist_ok=True)
-        if target.is_symlink():
-            raise ValueError(f"reference run output file must not be a symlink: {rel_path}")
-        target.write_bytes(data)
+        _write_bundle_file(destination, rel_path, data, created_dirs=created_dirs)
 
-    manifest_path = destination / "manifest.json"
-    run_path = destination / "run.json"
-    for target in (manifest_path, run_path):
-        if target.is_symlink():
-            raise ValueError(f"reference run output file must not be a symlink: {target.name}")
-    manifest_path.write_bytes(dump_json(manifest))
-    run_path.write_bytes(dump_json(run_record))
+    manifest_path = _write_bundle_file(
+        destination, "manifest.json", dump_json(manifest), created_dirs=created_dirs
+    )
+    run_path = _write_bundle_file(
+        destination, "run.json", dump_json(run_record), created_dirs=created_dirs
+    )
 
     return {
         "run_id": run_id,

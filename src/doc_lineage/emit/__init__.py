@@ -1,5 +1,9 @@
 """Emitters for the backplane contracts this repo produces."""
 
+from __future__ import annotations
+
+from typing import TYPE_CHECKING, Any
+
 from doc_lineage.emit.evidence import (
     EVIDENCE_DIRNAME,
     EVIDENCE_METHODS,
@@ -11,7 +15,9 @@ from doc_lineage.emit.evidence import (
     emit_evidence_object,
     evidence_id_for,
 )
-from doc_lineage.emit.reference_run import emit_reference_run
+
+if TYPE_CHECKING:
+    from doc_lineage.emit.reference_run import emit_reference_run
 
 __all__ = [
     "EVIDENCE_DIRNAME",
@@ -25,3 +31,11 @@ __all__ = [
     "emit_reference_run",
     "evidence_id_for",
 ]
+
+
+def __getattr__(name: str) -> Any:
+    if name == "emit_reference_run":
+        from doc_lineage.emit.reference_run import emit_reference_run
+
+        return emit_reference_run
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

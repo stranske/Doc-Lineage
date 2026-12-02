@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import subprocess
 import sys
@@ -275,3 +276,66 @@ def test_reference_run_cli_and_invalid_as_of(
     )
     assert bad_code == 1
     assert "as_of" in capsys.readouterr().err
+
+
+def test_emit_package_loads_reference_run_lazily() -> None:
+    env = dict(os.environ)
+    env["PYTHONPATH"] = str(REPO_ROOT / "src")
+    for snippet in (
+        "import sys, doc_lineage.emit as emit; "
+        "assert 'doc_lineage.emit.reference_run' not in sys.modules; "
+        "assert callable(emit.emit_reference_run); "
+        "assert 'doc_lineage.emit.reference_run' in sys.modules",
+        "import doc_lineage.ingest",
+        "import doc_lineage.extract.variables",
+        "from doc_lineage.emit import emit_reference_run; assert callable(emit_reference_run)",
+    ):
+        result = subprocess.run(
+            [sys.executable, "-c", snippet],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert result.returncode == 0, f"{snippet!r} failed: {result.stderr}"
+
+
+def test_reference_run_rejects_nonempty_destination_across_entities(tmp_path: Path) -> None:
+    out_dir = tmp_path / "bundle"
+    emit_reference_run(FIXTURE, out_dir, entity_ref=ENTITY_REF, as_of=AS_OF)
+
+    original_facts = (out_dir / "facts.json").read_bytes()
+    original_evidence = sorted(p.name for p in out_dir.glob("evidence-*.json"))
+    assert len(original_evidence) == 2
+
+    with pytest.raises(ValueError, match="empty"):
+        emit_reference_run(FIXTURE, out_dir, entity_ref="fund:other_entity", as_of=AS_OF)
+
+    assert (out_dir / "facts.json").read_bytes() == original_facts
+    assert sorted(p.name for p in out_dir.glob("evidence-*.json")) == original_evidence
+
+
+def test_reference_run_rejects_symlinked_parent_and_output_dirs(tmp_path: Path) -> None:
+    external_dir = tmp_path / "external"
+    external_dir.mkdir()
+    sentinel_pdf = external_dir / FIXTURE.name
+    sentinel_bytes = b"sentinel-external-pdf-bytes"
+    sentinel_pdf.write_bytes(sentinel_bytes)
+
+    out_with_symlink_source = tmp_path / "out-with-symlink-source"
+    out_with_symlink_source.mkdir()
+    (out_with_symlink_source / "source").symlink_to(external_dir, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="symlink"):
+        emit_reference_run(FIXTURE, out_with_symlink_source, entity_ref=ENTITY_REF, as_of=AS_OF)
+    assert sentinel_pdf.read_bytes() == sentinel_bytes
+
+    external_empty = tmp_path / "external-empty"
+    external_empty.mkdir()
+    symlink_out = tmp_path / "symlink-out"
+    symlink_out.symlink_to(external_empty, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="symlink"):
+        emit_reference_run(FIXTURE, symlink_out, entity_ref=ENTITY_REF, as_of=AS_OF)
+    assert list(external_empty.iterdir()) == []
