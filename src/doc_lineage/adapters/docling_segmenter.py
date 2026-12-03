@@ -182,7 +182,7 @@ def _offline_pages(data: bytes) -> tuple[PageText, ...]:
                 if hasattr(resources, "get_object"):
                     resources = resources.get_object()
                 fonts = resources.get("/Font") if isinstance(resources, dict) else None
-                if hasattr(fonts, "get_object"):
+                if fonts is not None and hasattr(fonts, "get_object"):
                     fonts = fonts.get_object()
                 if isinstance(fonts, dict) and fonts:
                     use_font_aware = True
