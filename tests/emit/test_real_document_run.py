@@ -97,6 +97,14 @@ def test_deliberate_break_staff_fee_grammar_requires_first_close_discount(
     assert facts == []
 
 
+def test_real_document_facts_json_is_byte_identical_on_rerun(tmp_path: Path) -> None:
+    out_a = tmp_path / "run-a"
+    out_b = tmp_path / "run-b"
+    emit_reference_run(FIXTURE, out_a, entity_ref=ENTITY_REF, as_of=AS_OF)
+    emit_reference_run(FIXTURE, out_b, entity_ref=ENTITY_REF, as_of=AS_OF)
+    assert (out_a / "facts.json").read_bytes() == (out_b / "facts.json").read_bytes()
+
+
 def test_emit_real_document_run_script_writes_two_facts(tmp_path: Path) -> None:
     completed = subprocess.run(
         [
