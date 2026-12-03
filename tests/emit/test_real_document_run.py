@@ -35,6 +35,7 @@ ENTITY_REF = "fund:bpea_private_equity_fund_ix"
 AS_OF = "2025-02-26"
 DOCUMENT_ID = "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
 REAL_FACTS_SHA256 = "4862af77ab16f40f142a4a89cbc1468a9ba8eeb22ce197e0c0df45543867d0e8"
+REAL_MANIFEST_SHA256 = "6182d184c5f62cdbda268b1cf1d4bcefb21d9541627a81786eebdf633f0c8795"
 
 
 def test_ri_bpea_ix_memo_gives_two_fee_steps(tmp_path: Path) -> None:
@@ -147,3 +148,20 @@ def test_emit_real_document_run_script_preserves_pinned_facts_digest(tmp_path: P
     assert completed.returncode == 0, completed.stderr or completed.stdout
     digest = hashlib.sha256((tmp_path / "facts.json").read_bytes()).hexdigest()
     assert digest == REAL_FACTS_SHA256
+
+
+def test_emit_real_document_run_script_preserves_pinned_manifest_digest(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [
+            "bash",
+            str(REPO_ROOT / "scripts" / "emit_real_document_run.sh"),
+            str(tmp_path),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    digest = hashlib.sha256((tmp_path / "manifest.json").read_bytes()).hexdigest()
+    assert digest == REAL_MANIFEST_SHA256

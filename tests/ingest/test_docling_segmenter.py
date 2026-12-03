@@ -15,6 +15,7 @@ import pytest
 
 from doc_lineage.adapters import DOCLING_BACKEND, OFFLINE_BACKEND, segment_document
 from doc_lineage.adapters.docling_segmenter import (
+    SegmenterResult,
     _decode_pdf_string,
     read_bounded_bytes,
 )
@@ -199,13 +200,16 @@ def test_fontless_pdf_strings_reject_unmapped_high_bytes(raw: bytes) -> None:
         _decode_pdf_string(raw)
 
 
-def test_object_stream_pdf_takes_font_aware_path() -> None:
-    result = segment_document(RI_STAFF_MEMO, allow_docling=False)
-
+def _assert_bpea_staff_memo_font_aware_path(result: SegmenterResult) -> None:
     assert len(result.pages) == 6
     assert all(page.has_text_layer for page in result.pages)
     page3 = result.pages[2]
     assert "Management Fee: 1.55%" in page3.text
+
+
+def test_object_stream_pdf_takes_font_aware_path() -> None:
+    result = segment_document(RI_STAFF_MEMO, allow_docling=False)
+    _assert_bpea_staff_memo_font_aware_path(result)
 
 
 def test_deliberate_break_raw_byte_routing_loses_staff_memo_text_layers(
@@ -225,8 +229,8 @@ def test_deliberate_break_raw_byte_routing_loses_staff_memo_text_layers(
     monkeypatch.setattr(seg, "_offline_pages", raw_byte_only)
     result = segment_document(RI_STAFF_MEMO, allow_docling=False)
 
-    assert len(result.pages) == 6
-    assert not all(page.has_text_layer for page in result.pages)
+    with pytest.raises(AssertionError):
+        _assert_bpea_staff_memo_font_aware_path(result)
 
 
 def _font_encoded_pdf(path: Path, encoding: object) -> None:
