@@ -38,6 +38,18 @@
       "doc_type_id": "calpers_investment_committee",
       "source_url": "https://www.calpers.ca.gov/about/board/board-meetings/invest-202603-0",
       "content_sha256": "4c3b40a2609796c87b7796ac6b19d08aa1091cc1bc406222c254adb53b4953e4"
+    },
+    {
+      "artifact_id": "ri-sic-2025-02-bpea-ix-staff-memo",
+      "name": "Rhode Island SIC BPEA Private Equity Fund IX staff recommendation",
+      "kind": "data",
+      "path": "tests/fixtures/public_corpus/ri_sic/2025-02/bpea-ix-staff-memo.pdf",
+      "sha256": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3",
+      "bytes": 544992,
+      "media_type": "application/pdf",
+      "doc_type_id": "ri_sic_staff_recommendation",
+      "source_url": "https://data.treasury.ri.gov/dataset/334f1487-e917-4ec6-bda5-6ed7037f675c/resource/3dca57de-d9d0-4af8-a2c3-4a7e8b66a245/download/2a-bpea-ix_staff-memo_vf.pdf",
+      "content_sha256": "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
     }
   ]
 }

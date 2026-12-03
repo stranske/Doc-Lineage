@@ -1,0 +1,14 @@
+[
+  {
+    "page": 2,
+    "step": 0,
+    "step_label": "investment period",
+    "value": 0.0155
+  },
+  {
+    "page": 2,
+    "step": 1,
+    "step_label": "thereafter",
+    "value": 0.0135
+  }
+]

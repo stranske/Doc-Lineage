@@ -17,7 +17,7 @@ from typing import Any
 from doc_lineage.emit.evidence import emit_evidence_object
 from doc_lineage.extract.variables import dump_json, load_ingest, validate
 from doc_lineage.identity import sha256_bytes
-from doc_lineage.ingest import _FEE, _extract_verified, ingest_document
+from doc_lineage.ingest import _FEE, _FEE_STAFF, _extract_verified, ingest_document
 
 FACT_SET_SCHEMA_VERSION = "fact-set/v1"
 PRODUCER_REPO = "stranske/Doc-Lineage"
@@ -81,6 +81,9 @@ def _rate_texts_for_record(record: dict[str, Any]) -> list[str]:
             tokens = [token for token in (match.group(1), match.group(2)) if token is not None]
             if len(tokens) == len(schedule):
                 return tokens
+        staff = _FEE_STAFF.fullmatch(value_text)
+        if staff is not None:
+            return [staff.group(1), staff.group(2)]
 
     return [str(entry["rate"]) for entry in schedule]
 

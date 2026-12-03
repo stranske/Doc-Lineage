@@ -1,0 +1,49 @@
+"""Tests for fleet-layout reference-run emission on a real public staff memo."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+from doc_lineage.emit.reference_run import emit_reference_run
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+FIXTURE = (
+    REPO_ROOT
+    / "tests"
+    / "fixtures"
+    / "public_corpus"
+    / "ri_sic"
+    / "2025-02"
+    / "bpea-ix-staff-memo.pdf"
+)
+EXPECTED_FACTS = (
+    REPO_ROOT
+    / "tests"
+    / "fixtures"
+    / "public_corpus"
+    / "ri_sic"
+    / "2025-02"
+    / "bpea-ix-staff-memo.expected_facts.json"
+)
+ENTITY_REF = "fund:bpea_private_equity_fund_ix"
+AS_OF = "2025-02-26"
+DOCUMENT_ID = "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+
+
+def test_ri_bpea_ix_memo_gives_two_fee_steps(tmp_path: Path) -> None:
+    emit_reference_run(FIXTURE, tmp_path, entity_ref=ENTITY_REF, as_of=AS_OF)
+
+    facts = json.loads((tmp_path / "facts.json").read_text(encoding="utf-8"))["facts"]
+    expected = json.loads(EXPECTED_FACTS.read_text(encoding="utf-8"))
+    assert len(facts) == len(expected) == 2
+
+    for fact, exp in zip(facts, expected, strict=True):
+        assert fact["step"] == exp["step"]
+        assert fact["evidence"]["locator"]["page"] == exp["page"]
+        assert fact["value"] == exp["value"]
+        assert fact["step_label"] == exp["step_label"]
+        assert fact["entity_ref"] == ENTITY_REF
+        assert fact["as_of"] == AS_OF
+        assert fact["unit"] == "ratio_per_year"
+        assert fact["document_id"] == DOCUMENT_ID

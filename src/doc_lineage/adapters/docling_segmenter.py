@@ -171,7 +171,25 @@ def _offline_pages(data: bytes) -> tuple[PageText, ...]:
     from doc_lineage.extract.pdf import page_text_is_trustworthy
 
     font_markers = (b"/Font", b"/Encoding", b"/ToUnicode")
-    if not any(marker in data for marker in font_markers):
+    use_font_aware = any(marker in data for marker in font_markers)
+    if not use_font_aware:
+        # Object streams hide font dictionaries inside compressed bytes; probe
+        # parsed page resources before taking the fontless ASCII-only path.
+        try:
+            probe = PdfReader(BytesIO(data))
+            for page in probe.pages:
+                resources = page.get("/Resources", {})
+                if hasattr(resources, "get_object"):
+                    resources = resources.get_object()
+                fonts = resources.get("/Font") if isinstance(resources, dict) else None
+                if hasattr(fonts, "get_object"):
+                    fonts = fonts.get_object()
+                if isinstance(fonts, dict) and fonts:
+                    use_font_aware = True
+                    break
+        except (PdfReadError, ValueError, KeyError, TypeError, AttributeError):
+            pass
+    if not use_font_aware:
         # Historical fontless fragments have no xref/catalog. Their explicit
         # ASCII-only path must never bypass a real font mapping.
         return _fontless_ascii_pages(data)

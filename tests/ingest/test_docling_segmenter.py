@@ -20,6 +20,14 @@ from doc_lineage.adapters.docling_segmenter import (
 )
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_lpa.pdf"
+RI_STAFF_MEMO = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "public_corpus"
+    / "ri_sic"
+    / "2025-02"
+    / "bpea-ix-staff-memo.pdf"
+)
 
 
 def _pdf_with_pages(*streams: tuple[bytes, bytes]) -> bytes:
@@ -189,6 +197,15 @@ def test_pdf_string_escapes_are_resolved() -> None:
 def test_fontless_pdf_strings_reject_unmapped_high_bytes(raw: bytes) -> None:
     with pytest.raises(UnicodeDecodeError):
         _decode_pdf_string(raw)
+
+
+def test_object_stream_pdf_takes_font_aware_path() -> None:
+    result = segment_document(RI_STAFF_MEMO, allow_docling=False)
+
+    assert len(result.pages) == 6
+    assert all(page.has_text_layer for page in result.pages)
+    page3 = result.pages[2]
+    assert "Management Fee: 1.55%" in page3.text
 
 
 def _font_encoded_pdf(path: Path, encoding: object) -> None:
