@@ -20,6 +20,7 @@ FIXTURE = REPO_ROOT / "tests" / "fixtures" / "synthetic_lpa.pdf"
 EXPECTED_FACTS = REPO_ROOT / "tests" / "fixtures" / "synthetic_lpa.expected_facts.json"
 ENTITY_REF = "fund:summit_arc_special_situations"
 AS_OF = "2024-06-30"
+SYNTHETIC_FACTS_SHA256 = "3ff0cd60a7b48e7de9ac8807697ad92230b1077d3d176787a11b2a47cb1f83f2"
 
 
 def _fixture_sha256() -> str:
@@ -173,6 +174,23 @@ def test_facts_json_is_byte_identical_on_rerun(tmp_path: Path) -> None:
     assert ev_a == ev_b
     for name in ev_a:
         assert (out_a / name).read_bytes() == (out_b / name).read_bytes()
+
+
+def test_emit_reference_run_script_preserves_pinned_facts_digest(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [
+            "bash",
+            str(REPO_ROOT / "scripts" / "emit_reference_run.sh"),
+            str(tmp_path),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    digest = hashlib.sha256((tmp_path / "facts.json").read_bytes()).hexdigest()
+    assert digest == SYNTHETIC_FACTS_SHA256
 
 
 def _emitted_bundle_files(out_dir: Path) -> set[str]:

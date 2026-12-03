@@ -51,6 +51,29 @@ def test_manifest_has_calpers_entry() -> None:
     assert entry["content_sha256"] == entry["sha256"]
 
 
+def test_manifest_has_ri_sic_bpea_staff_memo_entry() -> None:
+    manifest = _load_manifest()
+    ri_entries = [
+        artifact
+        for artifact in manifest["artifacts"]
+        if artifact.get("artifact_id") == "ri-sic-2025-02-bpea-ix-staff-memo"
+    ]
+    assert ri_entries, "expected ri-sic-2025-02-bpea-ix-staff-memo corpus entry"
+    entry = ri_entries[0]
+    assert entry["doc_type_id"] == "ri_sic_staff_recommendation"
+    assert entry["bytes"] == 544992
+    assert (
+        entry["source_url"]
+        == "https://data.treasury.ri.gov/dataset/334f1487-e917-4ec6-bda5-6ed7037f675c/resource/3dca57de-d9d0-4af8-a2c3-4a7e8b66a245/download/2a-bpea-ix_staff-memo_vf.pdf"
+    )
+    expected_sha = "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+    assert entry["sha256"] == expected_sha
+    assert entry["content_sha256"] == expected_sha
+    pdf_path = REPO_ROOT / entry["path"]
+    assert pdf_path.is_file(), "RI SIC staff memo fixture PDF must be present"
+    assert pdf_path.stat().st_size == entry["bytes"]
+
+
 def test_present_public_file_wrong_digest_fails_validation(tmp_path: Path) -> None:
     from scripts.validate_fixture_manifest import validate_manifest
 

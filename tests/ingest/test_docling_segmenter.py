@@ -15,11 +15,20 @@ import pytest
 
 from doc_lineage.adapters import DOCLING_BACKEND, OFFLINE_BACKEND, segment_document
 from doc_lineage.adapters.docling_segmenter import (
+    SegmenterResult,
     _decode_pdf_string,
     read_bounded_bytes,
 )
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_lpa.pdf"
+RI_STAFF_MEMO = (
+    Path(__file__).resolve().parents[1]
+    / "fixtures"
+    / "public_corpus"
+    / "ri_sic"
+    / "2025-02"
+    / "bpea-ix-staff-memo.pdf"
+)
 
 
 def _pdf_with_pages(*streams: tuple[bytes, bytes]) -> bytes:
@@ -189,6 +198,49 @@ def test_pdf_string_escapes_are_resolved() -> None:
 def test_fontless_pdf_strings_reject_unmapped_high_bytes(raw: bytes) -> None:
     with pytest.raises(UnicodeDecodeError):
         _decode_pdf_string(raw)
+
+
+def _assert_bpea_staff_memo_font_aware_path(result: SegmenterResult) -> None:
+    assert len(result.pages) == 6
+    assert all(page.has_text_layer for page in result.pages)
+    page3 = result.pages[2]
+    assert "Management Fee: 1.55%" in page3.text
+
+
+def test_object_stream_pdf_takes_font_aware_path() -> None:
+    result = segment_document(RI_STAFF_MEMO, allow_docling=False)
+    _assert_bpea_staff_memo_font_aware_path(result)
+
+
+def test_deliberate_break_raw_byte_routing_loses_staff_memo_text_layers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-fix raw-byte routing must not treat object-stream PDFs as font-bearing."""
+    from tests.conftest import patch_raw_byte_font_routing
+
+    patch_raw_byte_font_routing(monkeypatch)
+    result = segment_document(RI_STAFF_MEMO, allow_docling=False)
+
+    with pytest.raises(AssertionError):
+        _assert_bpea_staff_memo_font_aware_path(result)
+
+
+def test_font_resource_probe_failure_logs_diagnostic_and_falls_back(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failing font probe logs the exception type and keeps the fontless fallback."""
+    source = tmp_path / "fontless-fragment.pdf"
+    source.write_bytes(_pdf_with_pages((b"", b"BT (Confidential clause) Tj ET")))
+
+    with caplog.at_level("WARNING", logger="doc_lineage.adapters.docling_segmenter"):
+        result = segment_document(source, allow_docling=False)
+
+    assert len(result.pages) == 1
+    assert result.pages[0].has_text_layer is True
+    assert result.pages[0].text == "Confidential clause"
+    assert "PDF font-resource probe failed (" in caplog.text
+    assert "Confidential clause" not in caplog.text
 
 
 def _font_encoded_pdf(path: Path, encoding: object) -> None:

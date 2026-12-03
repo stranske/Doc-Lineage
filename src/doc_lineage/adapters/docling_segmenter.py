@@ -12,12 +12,15 @@ fallback (issue #3) has to act on, not a silence to paper over.
 
 from __future__ import annotations
 
+import logging
 import re
 import tempfile
 import zlib
 from dataclasses import dataclass
 from io import BytesIO
 from pathlib import Path
+
+_logger = logging.getLogger(__name__)
 
 MAX_INGEST_BYTES = 100 * 1024 * 1024
 
@@ -171,13 +174,32 @@ def _offline_pages(data: bytes) -> tuple[PageText, ...]:
     from doc_lineage.extract.pdf import page_text_is_trustworthy
 
     font_markers = (b"/Font", b"/Encoding", b"/ToUnicode")
-    if not any(marker in data for marker in font_markers):
+    use_font_aware = any(marker in data for marker in font_markers)
+    probe: PdfReader | None = None
+    if not use_font_aware:
+        # Object streams hide font dictionaries inside compressed bytes; probe
+        # parsed page resources before taking the fontless ASCII-only path.
+        try:
+            probe = PdfReader(BytesIO(data))
+            for page in probe.pages:
+                resources = page.get("/Resources", {})
+                if hasattr(resources, "get_object"):
+                    resources = resources.get_object()
+                fonts = resources.get("/Font") if isinstance(resources, dict) else None
+                if fonts is not None and hasattr(fonts, "get_object"):
+                    fonts = fonts.get_object()
+                if isinstance(fonts, dict) and fonts:
+                    use_font_aware = True
+                    break
+        except (PdfReadError, ValueError, KeyError, TypeError, AttributeError) as exc:
+            _logger.warning("PDF font-resource probe failed (%s)", type(exc).__name__)
+    if not use_font_aware:
         # Historical fontless fragments have no xref/catalog. Their explicit
         # ASCII-only path must never bypass a real font mapping.
         return _fontless_ascii_pages(data)
 
     try:
-        reader = PdfReader(BytesIO(data))
+        reader = probe if probe is not None else PdfReader(BytesIO(data))
         source_pages = list(reader.pages)
     except (PdfReadError, ValueError, KeyError):
         # Malformed font-bearing inputs cannot safely produce text evidence.

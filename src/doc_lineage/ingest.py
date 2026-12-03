@@ -385,6 +385,33 @@ _FEE = re.compile(
 _LPA_TITLE = re.compile(
     r"(?:SYNTHETIC )?LIMITED PARTNERSHIP AGREEMENT " r"(?:[A-Z][A-Za-z0-9'-]*[ ,]+){1,12}L\.P\."
 )
+_FEE_STAFF = re.compile(
+    r"Management Fee: "
+    + _RATE
+    + r"% of capital commitments during the investment period"
+    + r"(?:, including a [0-9]{1,3}bps first-close discount)?"
+    r"\. Afterward, " + _RATE + r"% of invested capital\.",
+    re.IGNORECASE,
+)
+_STAFF_FEE_BULLETS = ("\uf0b7", "\u2022")
+
+
+def _staff_fee_bounded_match(text: str) -> re.Match[str] | None:
+    """Return the sole staff-memo fee sentence when bullet boundaries match."""
+    matches = list(_FEE_STAFF.finditer(text))
+    if len(matches) != 1:
+        return None
+    match = matches[0]
+    start, end = match.span()
+    if start > 0 and not (
+        start >= 2 and text[start - 2] in _STAFF_FEE_BULLETS and text[start - 1] == " "
+    ):
+        return None
+    if end < len(text) and not (
+        text[end] == " " and end + 1 < len(text) and text[end + 1] in _STAFF_FEE_BULLETS
+    ):
+        return None
+    return match
 
 
 def extract_variables(ingest_dir: Path, *, source: Path, entity_ref: str) -> dict[str, Any]:
@@ -432,27 +459,45 @@ def _extract_verified(verified: VerifiedIngest, *, entity_ref: str) -> dict[str,
     else:
         segment, evidence, clause = candidates[0]
         match = _FEE.fullmatch(clause)
+        staff_match = _staff_fee_bounded_match(clause) if match is None else None
         prefix = segment.text[: segment.text.index(clause)].strip()
+        value_text = clause
+        schedule: list[dict[str, Any]] = []
+        accepted = False
         # Do not assert a value whose complete quotation cannot fit in evidence.
-        if (
-            match is None
-            or evidence["excerpt"] != segment.text
-            or (prefix and _LPA_TITLE.fullmatch(prefix) is None)
-        ):
+        if match is not None:
+            if evidence["excerpt"] == segment.text and (
+                not prefix or _LPA_TITLE.fullmatch(prefix) is not None
+            ):
+                accepted = True
+                for token, basis, period in (
+                    (
+                        match.group(1),
+                        "aggregate Capital Commitments",
+                        "Commitment Period" if match.group(2) else "all",
+                    ),
+                    (match.group(2), "invested capital", "thereafter"),
+                ):
+                    if token is not None:
+                        schedule.append({"rate": float(token), "basis": basis, "period": period})
+        elif staff_match is not None and evidence["excerpt"] == segment.text:
+            accepted = True
+            value_text = staff_match.group(0)
+            schedule = [
+                {
+                    "rate": float(staff_match.group(1)),
+                    "basis": "capital commitments",
+                    "period": "investment period",
+                },
+                {
+                    "rate": float(staff_match.group(2)),
+                    "basis": "invested capital",
+                    "period": "thereafter",
+                },
+            ]
+        if not accepted:
             reason = "unsupported_management_fee_clause"
         else:
-            schedule = []
-            for token, basis, period in (
-                (
-                    match.group(1),
-                    "aggregate Capital Commitments",
-                    "Commitment Period" if match.group(2) else "all",
-                ),
-                (match.group(2), "invested capital", "thereafter"),
-            ):
-                if token is not None:
-                    rate = float(token)
-                    schedule.append({"rate": rate, "basis": basis, "period": period})
             variable_id = "var:" + sha256_bytes(
                 dump_json(
                     {
@@ -472,7 +517,7 @@ def _extract_verified(verified: VerifiedIngest, *, entity_ref: str) -> dict[str,
                 "ontology_family": "clause",
                 "entity_ref": entity_ref,
                 "status": "asserted",
-                "value_text": clause,
+                "value_text": value_text,
                 "value_structured": {"unit": "percent_per_annum", "schedule": schedule},
                 "evidence": evidence,
                 "evidence_ref": f"evidence/{evidence['evidence_id']}.json",
