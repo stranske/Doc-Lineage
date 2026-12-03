@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import subprocess
 from pathlib import Path
 
 from doc_lineage.emit.reference_run import emit_reference_run
@@ -47,3 +48,21 @@ def test_ri_bpea_ix_memo_gives_two_fee_steps(tmp_path: Path) -> None:
         assert fact["as_of"] == AS_OF
         assert fact["unit"] == "ratio_per_year"
         assert fact["document_id"] == DOCUMENT_ID
+
+
+def test_emit_real_document_run_script_writes_two_facts(tmp_path: Path) -> None:
+    completed = subprocess.run(
+        [
+            "bash",
+            str(REPO_ROOT / "scripts" / "emit_real_document_run.sh"),
+            str(tmp_path),
+        ],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr or completed.stdout
+    facts = json.loads((tmp_path / "facts.json").read_text(encoding="utf-8"))["facts"]
+    assert len(facts) == 2
+    assert [fact["value"] for fact in facts] == [0.0155, 0.0135]
