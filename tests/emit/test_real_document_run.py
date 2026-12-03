@@ -4,13 +4,16 @@ from __future__ import annotations
 
 import hashlib
 import json
-import re
 import subprocess
 from pathlib import Path
 
 import pytest
 
 from doc_lineage.emit.reference_run import emit_reference_run
+from tests.conftest import (
+    patch_raw_byte_font_routing,
+    patch_staff_fee_grammar_without_first_close_discount,
+)
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FIXTURE = (
@@ -69,17 +72,7 @@ def test_deliberate_break_raw_byte_routing_emits_no_management_facts(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Pre-fix routing leaves ingest coverage partial, so reference-run emits no facts."""
-    import doc_lineage.adapters.docling_segmenter as seg
-
-    real_offline = seg._offline_pages
-
-    def raw_byte_only(data: bytes) -> tuple[object, ...]:
-        font_markers = (b"/Font", b"/Encoding", b"/ToUnicode")
-        if not any(marker in data for marker in font_markers):
-            return seg._fontless_ascii_pages(data)
-        return real_offline(data)
-
-    monkeypatch.setattr(seg, "_offline_pages", raw_byte_only)
+    patch_raw_byte_font_routing(monkeypatch)
     emit_reference_run(FIXTURE, tmp_path, entity_ref=ENTITY_REF, as_of=AS_OF)
     facts = json.loads((tmp_path / "facts.json").read_text(encoding="utf-8"))["facts"]
     assert facts == []
@@ -90,19 +83,7 @@ def test_deliberate_break_staff_fee_grammar_requires_first_close_discount(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """The RI memo fee sentence needs the optional first-close discount clause."""
-    import doc_lineage.ingest as ingest
-
-    stripped = re.compile(
-        r"Management Fee: "
-        + ingest._RATE
-        + r"% of capital commitments during the investment period"
-        + r"\. Afterward, "
-        + ingest._RATE
-        + r"% of invested capital\.",
-        re.IGNORECASE,
-    )
-    monkeypatch.setattr(ingest, "_FEE_STAFF", stripped)
-
+    patch_staff_fee_grammar_without_first_close_discount(monkeypatch)
     emit_reference_run(FIXTURE, tmp_path, entity_ref=ENTITY_REF, as_of=AS_OF)
     facts = json.loads((tmp_path / "facts.json").read_text(encoding="utf-8"))["facts"]
     assert facts == []

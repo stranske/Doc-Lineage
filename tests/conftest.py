@@ -2,12 +2,44 @@
 
 from __future__ import annotations
 
+import re
 import sys
 import types
 from collections.abc import Callable, Sequence
 from pathlib import Path
 
 import pytest
+
+
+def patch_raw_byte_font_routing(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate pre-fix object-stream routing that keys only on raw ``/Font`` markers."""
+    import doc_lineage.adapters.docling_segmenter as seg
+
+    real_offline = seg._offline_pages
+
+    def raw_byte_only(data: bytes) -> tuple[object, ...]:
+        font_markers = (b"/Font", b"/Encoding", b"/ToUnicode")
+        if not any(marker in data for marker in font_markers):
+            return seg._fontless_ascii_pages(data)
+        return real_offline(data)
+
+    monkeypatch.setattr(seg, "_offline_pages", raw_byte_only)
+
+
+def patch_staff_fee_grammar_without_first_close_discount(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Simulate staff-fee grammar that omits the optional first-close discount clause."""
+    import doc_lineage.ingest as ingest
+
+    stripped = re.compile(
+        r"Management Fee: "
+        + ingest._RATE
+        + r"% of capital commitments during the investment period"
+        + r"\. Afterward, "
+        + ingest._RATE
+        + r"% of invested capital\.",
+        re.IGNORECASE,
+    )
+    monkeypatch.setattr(ingest, "_FEE_STAFF", stripped)
 
 
 @pytest.fixture

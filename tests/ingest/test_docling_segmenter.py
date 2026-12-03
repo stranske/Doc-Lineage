@@ -216,17 +216,9 @@ def test_deliberate_break_raw_byte_routing_loses_staff_memo_text_layers(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Pre-fix raw-byte routing must not treat object-stream PDFs as font-bearing."""
-    import doc_lineage.adapters.docling_segmenter as seg
+    from tests.conftest import patch_raw_byte_font_routing
 
-    real_offline = seg._offline_pages
-
-    def raw_byte_only(data: bytes) -> tuple[Any, ...]:
-        font_markers = (b"/Font", b"/Encoding", b"/ToUnicode")
-        if not any(marker in data for marker in font_markers):
-            return seg._fontless_ascii_pages(data)
-        return real_offline(data)
-
-    monkeypatch.setattr(seg, "_offline_pages", raw_byte_only)
+    patch_raw_byte_font_routing(monkeypatch)
     result = segment_document(RI_STAFF_MEMO, allow_docling=False)
 
     with pytest.raises(AssertionError):
