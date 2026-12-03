@@ -208,6 +208,27 @@ def test_object_stream_pdf_takes_font_aware_path() -> None:
     assert "Management Fee: 1.55%" in page3.text
 
 
+def test_deliberate_break_raw_byte_routing_loses_staff_memo_text_layers(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Pre-fix raw-byte routing must not treat object-stream PDFs as font-bearing."""
+    import doc_lineage.adapters.docling_segmenter as seg
+
+    real_offline = seg._offline_pages
+
+    def raw_byte_only(data: bytes) -> tuple[Any, ...]:
+        font_markers = (b"/Font", b"/Encoding", b"/ToUnicode")
+        if not any(marker in data for marker in font_markers):
+            return seg._fontless_ascii_pages(data)
+        return real_offline(data)
+
+    monkeypatch.setattr(seg, "_offline_pages", raw_byte_only)
+    result = segment_document(RI_STAFF_MEMO, allow_docling=False)
+
+    assert len(result.pages) == 6
+    assert not all(page.has_text_layer for page in result.pages)
+
+
 def _font_encoded_pdf(path: Path, encoding: object) -> None:
     from pypdf import PdfWriter
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
