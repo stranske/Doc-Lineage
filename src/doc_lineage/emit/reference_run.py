@@ -83,7 +83,9 @@ def _rate_texts_for_record(record: dict[str, Any]) -> list[str]:
                 return tokens
         staff = _FEE_STAFF.fullmatch(value_text)
         if staff is not None:
-            return [staff.group(1), staff.group(2)]
+            tokens = [staff.group(1), staff.group(2)]
+            if len(tokens) == len(schedule):
+                return tokens
 
     return [str(entry["rate"]) for entry in schedule]
 

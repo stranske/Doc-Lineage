@@ -225,6 +225,24 @@ def test_deliberate_break_raw_byte_routing_loses_staff_memo_text_layers(
         _assert_bpea_staff_memo_font_aware_path(result)
 
 
+def test_font_resource_probe_failure_logs_diagnostic_and_falls_back(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """A failing font probe logs the exception type and keeps the fontless fallback."""
+    source = tmp_path / "fontless-fragment.pdf"
+    source.write_bytes(_pdf_with_pages((b"", b"BT (Confidential clause) Tj ET")))
+
+    with caplog.at_level("WARNING", logger="doc_lineage.adapters.docling_segmenter"):
+        result = segment_document(source, allow_docling=False)
+
+    assert len(result.pages) == 1
+    assert result.pages[0].has_text_layer is True
+    assert result.pages[0].text == "Confidential clause"
+    assert "PDF font-resource probe failed (" in caplog.text
+    assert "Confidential clause" not in caplog.text
+
+
 def _font_encoded_pdf(path: Path, encoding: object) -> None:
     from pypdf import PdfWriter
     from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
