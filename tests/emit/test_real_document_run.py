@@ -35,7 +35,15 @@ ENTITY_REF = "fund:bpea_private_equity_fund_ix"
 AS_OF = "2025-02-26"
 DOCUMENT_ID = "document:176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
 REAL_FACTS_SHA256 = "4862af77ab16f40f142a4a89cbc1468a9ba8eeb22ce197e0c0df45543867d0e8"
-REAL_MANIFEST_SHA256 = "6182d184c5f62cdbda268b1cf1d4bcefb21d9541627a81786eebdf633f0c8795"
+REAL_SOURCE_SHA256 = "176555769998f0823e4e3cc7545d3f65a327cdfa0f8ab6abbecb19b300db1dc3"
+REAL_EVIDENCE_SHA256 = {
+    "evidence-80f4974bae94632a0bf136c3ad75f82e.json": (
+        "9acef70c815d4abe8ecb443f2b9c9bc97c0e352f44bd11b5c52205a8823d9303"
+    ),
+    "evidence-e5b07dc282228a76f3c97c02e918275f.json": (
+        "2ccf2ae0f3ce50adb49edaa88f916e9304ef858a2197435a7e33929d792b5bb2"
+    ),
+}
 
 
 def test_ri_bpea_ix_memo_gives_two_fee_steps(tmp_path: Path) -> None:
@@ -150,7 +158,8 @@ def test_emit_real_document_run_script_preserves_pinned_facts_digest(tmp_path: P
     assert digest == REAL_FACTS_SHA256
 
 
-def test_emit_real_document_run_script_preserves_pinned_manifest_digest(tmp_path: Path) -> None:
+def test_emit_real_document_run_script_manifest_pins_join_artifacts(tmp_path: Path) -> None:
+    """Manifest bytes vary with run.json provenance; pin join-facing artifact digests instead."""
     completed = subprocess.run(
         [
             "bash",
@@ -163,5 +172,10 @@ def test_emit_real_document_run_script_preserves_pinned_manifest_digest(tmp_path
         check=False,
     )
     assert completed.returncode == 0, completed.stderr or completed.stdout
-    digest = hashlib.sha256((tmp_path / "manifest.json").read_bytes()).hexdigest()
-    assert digest == REAL_MANIFEST_SHA256
+    manifest = json.loads((tmp_path / "manifest.json").read_text(encoding="utf-8"))
+    by_path = {entry["path"]: entry["sha256"] for entry in manifest["artifacts"]}
+    assert by_path["facts.json"] == REAL_FACTS_SHA256
+    assert by_path["source/bpea-ix-staff-memo.pdf"] == REAL_SOURCE_SHA256
+    assert by_path["run.json"]
+    for path, digest in REAL_EVIDENCE_SHA256.items():
+        assert by_path[path] == digest
