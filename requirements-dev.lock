@@ -55,7 +55,7 @@ pluggy==1.6.0
     #   pytest-cov
 pygments==2.19.2
     # via pytest
-pypdf==6.0.0
+pypdf==6.21.4
     # via doc-lineage (pyproject.toml)
 pypdfium2==5.14.0
     # via doc-lineage (pyproject.toml)
@@ -82,7 +82,7 @@ referencing==0.37.0
     #   jsonschema
     #   jsonschema-specifications
     #   types-jsonschema
-reportlab==4.4.2
+reportlab==4.5.1
     # via doc-lineage (pyproject.toml)
 rpds-py==2026.6.3
     # via
@@ -92,7 +92,7 @@ ruff==0.17.6
     # via doc-lineage (pyproject.toml)
 setuptools==82.0.1
     # via doc-lineage (pyproject.toml)
-types-jsonschema==4.23.0.20241208
+types-jsonschema==4.26.0.20261006
     # via doc-lineage (pyproject.toml)
 typing-extensions==4.15.0
     # via

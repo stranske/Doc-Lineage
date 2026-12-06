@@ -185,6 +185,7 @@ types-jsonschema==4.26.0.20261006
     # via doc-lineage (pyproject.toml)
 typing-extensions==4.16.0
     # via
+    #   anyio
     #   mypy
     #   pydantic
     #   pydantic-core
