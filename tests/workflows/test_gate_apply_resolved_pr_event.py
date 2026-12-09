@@ -155,3 +155,58 @@ def test_apply_script_reports_missing_event_file(tmp_path: Path) -> None:
     assert result.returncode == 1
     assert "unreadable" in result.stderr
     assert "Traceback" not in result.stderr
+
+
+@pytest.mark.parametrize("change", ["head", "repo", "number", "malformed"])
+def test_apply_script_leaves_event_unchanged_on_failure(tmp_path: Path, change: str) -> None:
+    sha = "a" * 40
+    pr = {
+        "number": 7,
+        "head": {"sha": sha, "repo": {"full_name": "stranske/Doc-Lineage"}},
+        "body": "sealed-sync-body",
+    }
+    event_path = tmp_path / "event.json"
+    original = json.dumps({"pull_request": dict(pr, body="stale-body")})
+    event_path.write_text(original, encoding="utf-8")
+    if change == "head":
+        pr["head"]["sha"] = "c" * 40
+    elif change == "repo":
+        pr["head"]["repo"]["full_name"] = "stranske/foreign"
+    elif change == "number":
+        pr["number"] = 8
+    raw = "{" if change == "malformed" else json.dumps(pr)
+
+    result = _run_apply_script(event_path, raw)
+
+    assert result.returncode == 1, result.stderr or result.stdout
+    assert "Traceback" not in result.stderr
+    assert event_path.read_text(encoding="utf-8") == original
+
+
+def test_apply_script_applies_when_event_has_no_pull_request(tmp_path: Path) -> None:
+    # A re-run or dispatch-shaped event may carry no pull_request binding yet;
+    # the resolved snapshot is then applied without an identity comparison.
+    pr = {
+        "number": 7,
+        "head": {"sha": "a" * 40, "repo": {"full_name": "stranske/Doc-Lineage"}},
+    }
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps({"action": "workflow_dispatch"}), encoding="utf-8")
+
+    result = _run_apply_script(event_path, json.dumps(pr))
+
+    assert result.returncode == 0, result.stderr
+    event = json.loads(event_path.read_text(encoding="utf-8"))
+    assert event["pull_request"] == pr
+    assert event["number"] == 7
+
+
+def test_apply_script_rejects_malformed_event_json(tmp_path: Path) -> None:
+    event_path = tmp_path / "event.json"
+    event_path.write_text("{", encoding="utf-8")
+
+    result = _run_apply_script(event_path, json.dumps({"number": 7}))
+
+    assert result.returncode == 1
+    assert "Traceback" not in result.stderr
+    assert event_path.read_text(encoding="utf-8") == "{"
