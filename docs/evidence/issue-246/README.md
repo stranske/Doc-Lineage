@@ -27,3 +27,10 @@ Status: acceptance criteria NOT yet met. This file records evidence only; it doe
 - Ruff on main re-checked: All checks passed.
 
 Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240. This branch cannot satisfy them by code edit.
+
+## Round 4 re-verification (2026-12-09)
+- `gh pr checks 240`: unchanged. Latest Gate run still 48289438566 — `generated delivery seal` fail ("sealed head does not match the PR head"), `detect changed files` fail, `summary` fail; `python ci / lint-ruff` absent (Gate stops at seal). No regeneration since round 3.
+- `gh issue view 241`: still CLOSED, no new sync-core round; last comment remains the #246 park.
+- `maint-68-sync-consumer-repos.yml`: still absent from this repo; not triggerable here.
+
+Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240.
