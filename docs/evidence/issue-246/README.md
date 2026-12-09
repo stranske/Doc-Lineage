@@ -58,3 +58,10 @@ Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR 
 - Fresh `gh issue view 241`: still CLOSED, 3 comments, last (2026-12-09T09:58:58Z) is the #246 park. No new completed `sync-core` round, so T2/A2 remain unverifiable.
 
 Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240.
+
+## Round 8 re-verification (2026-12-09)
+- Fresh `gh pr checks 240`: unchanged. Latest Gate run still 48289438566 — seal, detect, and `summary` fail. No regenerated head.
+- PR #240: still OPEN at 63f3c9b, updated 2026-12-09T11:17:46Z (keepalive bookkeeping only).
+- Fresh `gh issue view 241`: still CLOSED, 3 comments, no new completed `sync-core` round.
+
+Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240.
