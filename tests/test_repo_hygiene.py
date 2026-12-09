@@ -1,11 +1,23 @@
 """Repository-level checks for generated and deliberately vendored trees."""
 
 import argparse
+import io
 import re
+import shutil
 import subprocess
+import sys
+import tarfile
+import tempfile
+from collections.abc import Iterator
+from contextlib import contextmanager
 from pathlib import Path
 
 import pytest
+
+try:
+    import fcntl
+except ImportError:  # pragma: no cover - non-POSIX dev hosts only
+    fcntl = None
 
 from doc_lineage.cli import build_parser
 
@@ -20,6 +32,26 @@ STALE_STATUS_PARAGRAPH = (
     "(consultant-report diffing). The initial legal clause vocabulary and Python "
     "loader are available; the document processing engine remains to be implemented."
 )
+
+
+@contextmanager
+def _exclusive_repo_tree_mutation() -> Iterator[None]:
+    """Serialize deliberate-break tests across pytest-xdist workers on one host."""
+    if fcntl is None:
+        yield
+        return
+    lock_name = (
+        "doc-lineage-repo-mutation-"
+        + str(REPO_ROOT.resolve()).replace("/", "_").strip("_")
+        + ".lock"
+    )
+    lock_path = Path(tempfile.gettempdir()) / lock_name
+    with lock_path.open("a+", encoding="utf-8") as lock_file:
+        fcntl.flock(lock_file.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file.fileno(), fcntl.LOCK_UN)
 
 
 def _git(*args: str) -> subprocess.CompletedProcess[str]:
@@ -87,9 +119,9 @@ def test_readme_mentions_every_cli_subcommand() -> None:
     assert "partial" in status
     assert "](" in status, "README status paragraph must include markdown links"
     for name in sorted(_cli_subcommand_names()):
-        assert (
-            name in status
-        ), f"README status paragraph must mention doc-lineage subcommand `{name}`"
+        assert name in status, (
+            f"README status paragraph must mention doc-lineage subcommand `{name}`"
+        )
 
 
 def _prose_only_status_paragraph() -> str:
@@ -164,16 +196,16 @@ def test_docx_by_id_not_described_as_pending() -> None:
         text = (REPO_ROOT / relative).read_text(encoding="utf-8")
         lowered = text.lower()
         flat = re.sub(r"\s+", " ", lowered)
-        assert (
-            "issue #15 remains pending" not in flat
-        ), f"{relative} contains stale 'issue #15 remains pending' claim"
-        assert (
-            "issue #15 completion remain pending" not in flat
-        ), f"{relative} contains stale 'issue #15 completion remain pending' claim"
+        assert "issue #15 remains pending" not in flat, (
+            f"{relative} contains stale 'issue #15 remains pending' claim"
+        )
+        assert "issue #15 completion remain pending" not in flat, (
+            f"{relative} contains stale 'issue #15 completion remain pending' claim"
+        )
         for sentence in _sentences(lowered):
-            assert not (
-                "#15" in sentence and "pending" in sentence
-            ), f"{relative} describes issue #15 as pending: {sentence!r}"
+            assert not ("#15" in sentence and "pending" in sentence), (
+                f"{relative} describes issue #15 as pending: {sentence!r}"
+            )
         assert NO_DOCX_LIMIT in flat, f"{relative} must state section pairing yields no DOCX"
         assert link in text, f"{relative} must link to the Comparison records section"
 
@@ -200,3 +232,285 @@ def test_deliberate_break_docx_by_id_pending_fails(
 
     with pytest.raises(AssertionError, match=r"issue #15.*pending"):
         test_docx_by_id_not_described_as_pending()
+
+
+def _assert_ruff_lint_matches_gate_scope(repo_root: Path | None = None) -> None:
+    """Gate lint-ruff checks the repository tree, not only src/tests."""
+    root = repo_root or REPO_ROOT
+    completed = subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "ruff",
+            "check",
+            "--extend-exclude",
+            ".workflows-lib",
+            ".",
+        ],
+        cwd=root,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert completed.returncode == 0, completed.stdout + completed.stderr
+
+
+def test_ruff_lint_matches_gate_scope() -> None:
+    with _exclusive_repo_tree_mutation():
+        _assert_ruff_lint_matches_gate_scope()
+
+
+# Sync PR #240 root cause (owner: this consumer repo, not Gate summary infra):
+# Gate lint-ruff runs `ruff check .`, so synced `scripts/` and `tools/` are in scope.
+# Sync delivery left mixedCase module-level exception tuples (ruff N816), which failed
+# lint-ruff and made the Gate `summary` job report failure. Durable fix lives here in
+# `pyproject.toml` per-file-ignores for synced trees plus restored constant names.
+
+_SYNCED_SCRIPT_N816_IGNORE_SNIPPET = (
+    "[tool.ruff.lint.per-file-ignores]\n"
+    '# scripts/ and tools/ are synced from stranske/Workflows, which does not enable "N".\n'
+    '"scripts/**/*.py" = ["N806", "N816"]\n'
+    '"tools/**/*.py" = ["N806", "N816"]\n\n'
+)
+
+
+@contextmanager
+def _gate_ruff_without_synced_script_ignores() -> Iterator[None]:
+    pyproject = REPO_ROOT / "pyproject.toml"
+    original = pyproject.read_text(encoding="utf-8")
+    if _SYNCED_SCRIPT_N816_IGNORE_SNIPPET not in original:
+        raise AssertionError("expected synced-script N816 ignore block in pyproject.toml")
+    pyproject.write_text(
+        original.replace(_SYNCED_SCRIPT_N816_IGNORE_SNIPPET, "", 1),
+        encoding="utf-8",
+    )
+    try:
+        yield
+    finally:
+        pyproject.write_text(original, encoding="utf-8")
+
+
+def test_sync_pr_240_gate_summary_failure_owner_is_consumer_repo() -> None:
+    """Sync-core owner: consumer pyproject ruff policy, not Workflows Gate summary infra."""
+    with _exclusive_repo_tree_mutation():
+        pyproject = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+        assert _SYNCED_SCRIPT_N816_IGNORE_SNIPPET.strip() in pyproject
+        _assert_ruff_lint_matches_gate_scope()
+
+
+def _deliberate_break_exception_tuple_name_triggers_gate_ruff(
+    relative_path: str, fixed_name: str, corrupted_name: str
+) -> None:
+    with _exclusive_repo_tree_mutation():
+        path = REPO_ROOT / relative_path
+        original = path.read_text(encoding="utf-8")
+        broken = original.replace(fixed_name, corrupted_name)
+        assert broken != original, f"{fixed_name!r} not present in {relative_path}"
+        path.write_text(broken, encoding="utf-8")
+        try:
+            with _gate_ruff_without_synced_script_ignores(), pytest.raises(AssertionError):
+                _assert_ruff_lint_matches_gate_scope()
+        finally:
+            path.write_text(original, encoding="utf-8")
+
+
+# Sync PR #240 N816 sites restored on this branch; regenerate must keep these names so
+# lint-ruff (and Gate summary) stay green after rebase onto main.
+_SYNC_PR_240_DELIVERY_REF = "origin/sync/workflows-delivery"
+
+
+def _sync_pr_240_delivery_ref_available() -> bool:
+    return _git("rev-parse", "--verify", f"{_SYNC_PR_240_DELIVERY_REF}^{{commit}}").returncode == 0
+
+
+def _git_show_text(ref: str, relative_path: str) -> str:
+    completed = _git("show", f"{ref}:{relative_path}")
+    assert completed.returncode == 0, completed.stderr
+    return completed.stdout
+
+
+_SYNC_PR_240_EXCEPTION_TUPLE_FIXES: tuple[tuple[str, str, str], ...] = (
+    (
+        "scripts/check_deliberate_break.py",
+        "_SUBPROCESS_IMPORT_OS_ERRORS",
+        "_subpsubpImpoOSEr_ERRORS",
+    ),
+    (
+        "scripts/langchain/issue_pr_context.py",
+        "_BASE64_DECODE_ERRORS",
+        "_binaUnicUnicValu_ERRORS",
+    ),
+    (
+        "scripts/ledger_validate.py",
+        "_SUBPROCESS_ERRORS",
+        "_subpsubp_ERRORS",
+    ),
+    (
+        "scripts/runner_lib/core.py",
+        "_RECORD_DECODE_ERRORS",
+        "_binaUnicValujson_ERRORS",
+    ),
+    (
+        "scripts/sync_status_file_ignores.py",
+        "_BASE64_VALUE_ERRORS",
+        "_binaValu_ERRORS",
+    ),
+    (
+        "scripts/sync_test_dependencies.py",
+        "_CONFIG_READ_ERRORS",
+        "_confOSErUnic_ERRORS",
+    ),
+    (
+        "tools/llm_provider.py",
+        "_JSON_VALUE_ERRORS",
+        "_jsonValu_ERRORS",
+    ),
+)
+
+
+def _overlay_consumer_sync_pr_240_script_fixes(tree_root: Path) -> None:
+    """Apply this branch's restored exception-tuple names onto a delivery scripts/tools tree."""
+    for relative_path, _, _ in _SYNC_PR_240_EXCEPTION_TUPLE_FIXES:
+        dest = tree_root / relative_path
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text((REPO_ROOT / relative_path).read_text(encoding="utf-8"), encoding="utf-8")
+
+
+def test_sync_pr_240_post_rebase_gate_lint_ruff_preflight() -> None:
+    """Rebased sync PR #240 depends on restored tuple names plus gate-scope ruff clean."""
+    with _exclusive_repo_tree_mutation():
+        for relative_path, fixed_name, corrupted_name in _SYNC_PR_240_EXCEPTION_TUPLE_FIXES:
+            text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+            assert fixed_name in text, f"{relative_path} missing restored {fixed_name!r}"
+            assert corrupted_name not in text, f"{relative_path} still has sync corruption"
+        _assert_ruff_lint_matches_gate_scope()
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "fixed_name", "corrupted_name"),
+    list(_SYNC_PR_240_EXCEPTION_TUPLE_FIXES),
+    ids=[
+        "check_deliberate_break",
+        "issue_pr_context",
+        "ledger_validate",
+        "runner_lib_core",
+        "sync_status_file_ignores",
+        "sync_test_dependencies",
+        "llm_provider",
+    ],
+)
+def test_sync_pr_240_open_delivery_head_still_has_tuple_corruption(
+    relative_path: str,
+    fixed_name: str,
+    corrupted_name: str,
+) -> None:
+    """Open sync PR #240 still fails Gate lint-ruff until merge regenerates delivery."""
+    if not _sync_pr_240_delivery_ref_available():
+        pytest.skip(f"{_SYNC_PR_240_DELIVERY_REF} not available in this checkout")
+    delivery_text = _git_show_text(_SYNC_PR_240_DELIVERY_REF, relative_path)
+    assert corrupted_name in delivery_text, (
+        f"{relative_path} on {_SYNC_PR_240_DELIVERY_REF} no longer has {corrupted_name!r}; "
+        "re-run Gate on PR #240 and close the post-merge preflight if green"
+    )
+    assert fixed_name not in delivery_text
+
+
+def test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch() -> None:
+    """After merge, regenerated sync should match this branch's Gate-clean scripts/tools."""
+    if not _sync_pr_240_delivery_ref_available():
+        pytest.skip(f"{_SYNC_PR_240_DELIVERY_REF} not available in this checkout")
+    for relative_path, fixed_name, corrupted_name in _SYNC_PR_240_EXCEPTION_TUPLE_FIXES:
+        delivery_text = _git_show_text(_SYNC_PR_240_DELIVERY_REF, relative_path)
+        consumer_text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+        assert corrupted_name in delivery_text
+        assert fixed_name in consumer_text
+        assert corrupted_name not in consumer_text
+        assert delivery_text != consumer_text, (
+            f"{relative_path} already matches consumer fix; re-verify Gate on PR #240"
+        )
+
+
+def test_sync_pr_240_simulated_regeneration_clears_delivery_n816() -> None:
+    """Rebased sync PR #240 should match consumer scripts/tools for Gate lint-ruff (N816)."""
+    if not _sync_pr_240_delivery_ref_available():
+        pytest.skip(f"{_SYNC_PR_240_DELIVERY_REF} not available in this checkout")
+    archive = subprocess.run(
+        ["git", "archive", _SYNC_PR_240_DELIVERY_REF, "scripts", "tools"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    assert archive.returncode == 0, archive.stderr.decode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
+            tar.extractall(root, filter="data")
+        _overlay_consumer_sync_pr_240_script_fixes(root)
+        shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "ruff",
+                "check",
+                "--isolated",
+                "--select",
+                "N816",
+                str(root / "scripts"),
+                str(root / "tools"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+        _assert_ruff_lint_matches_gate_scope(root)
+
+
+def test_sync_pr_240_simulated_regeneration_passes_gate_ruff_scope() -> None:
+    """Post-merge preflight: regenerated delivery tree matches Gate lint-ruff policy."""
+    if not _sync_pr_240_delivery_ref_available():
+        pytest.skip(f"{_SYNC_PR_240_DELIVERY_REF} not available in this checkout")
+    archive = subprocess.run(
+        ["git", "archive", _SYNC_PR_240_DELIVERY_REF, "scripts", "tools"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    assert archive.returncode == 0, archive.stderr.decode()
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
+            tar.extractall(root, filter="data")
+        _overlay_consumer_sync_pr_240_script_fixes(root)
+        shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
+        _assert_ruff_lint_matches_gate_scope(root)
+
+
+def test_deliberate_break_corrupted_exception_tuple_name_fails_ruff() -> None:
+    """Sync regressions that mangle tuple names must fail the Gate lint step."""
+    relative_path, fixed_name, corrupted_name = _SYNC_PR_240_EXCEPTION_TUPLE_FIXES[0]
+    _deliberate_break_exception_tuple_name_triggers_gate_ruff(
+        relative_path, fixed_name, corrupted_name
+    )
+
+
+@pytest.mark.parametrize(
+    ("relative_path", "fixed_name", "corrupted_name"),
+    list(_SYNC_PR_240_EXCEPTION_TUPLE_FIXES[1:]),
+    ids=[
+        "issue_pr_context",
+        "ledger_validate",
+        "runner_lib_core",
+        "sync_status_file_ignores",
+        "sync_test_dependencies",
+        "llm_provider",
+    ],
+)
+def test_sync_pr_240_n816_exception_tuple_corruption_fails_ruff(
+    relative_path: str, fixed_name: str, corrupted_name: str
+) -> None:
+    """Each N816 violation shipped on sync PR #240 must fail Gate-equivalent ruff."""
+    _deliberate_break_exception_tuple_name_triggers_gate_ruff(
+        relative_path, fixed_name, corrupted_name
+    )
