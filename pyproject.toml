@@ -45,7 +45,7 @@ dev = [
     "ruff==0.17.6",
     "mypy==2.4.1",
     "types-jsonschema==4.26.0.20261006",
-    "black==26.10.1",
+    "black==26.12.0",
     "pypdf==6.21.4",
     "python-docx==1.2.0",
     "python-pptx==1.0.2",
