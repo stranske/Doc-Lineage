@@ -75,3 +75,83 @@ def test_summarize_run_refreshes_event_before_gate_summary(
         event = json.loads(event_path.read_text(encoding="utf-8"))
         assert event["pull_request"] == pr
         assert event["number"] == 7
+
+
+def _run_apply_script(
+    event_path: Path, raw: str | None, *, include_event_path: bool = True
+) -> subprocess.CompletedProcess[str]:
+    env = dict(os.environ)
+    if include_event_path:
+        env["GITHUB_EVENT_PATH"] = str(event_path)
+    else:
+        env.pop("GITHUB_EVENT_PATH", None)
+    if raw is None:
+        env.pop("GATE_PR_JSON", None)
+    else:
+        env["GATE_PR_JSON"] = raw
+    return subprocess.run(
+        [sys.executable, str(APPLY_SCRIPT)],
+        capture_output=True,
+        text=True,
+        check=False,
+        env=env,
+    )
+
+
+@pytest.mark.parametrize("raw", ["", "null"])
+def test_apply_script_noops_without_resolved_pr(tmp_path: Path, raw: str) -> None:
+    event_path = tmp_path / "event.json"
+    original = json.dumps({"pull_request": {"number": 7}})
+    event_path.write_text(original, encoding="utf-8")
+
+    result = _run_apply_script(event_path, raw)
+
+    assert result.returncode == 0, result.stderr
+    assert event_path.read_text(encoding="utf-8") == original
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        json.dumps([1, 2]),
+        json.dumps({"head": {"sha": "a" * 40}}),
+        json.dumps({"number": "7"}),
+        json.dumps({"number": True}),
+    ],
+)
+def test_apply_script_rejects_resolved_pr_without_number(tmp_path: Path, raw: str) -> None:
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps({"pull_request": {"number": 7}}), encoding="utf-8")
+
+    result = _run_apply_script(event_path, raw)
+
+    assert result.returncode == 1
+    assert "missing a PR number" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_apply_script_rejects_non_object_event(tmp_path: Path) -> None:
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps([1, 2]), encoding="utf-8")
+
+    result = _run_apply_script(event_path, json.dumps({"number": 7}))
+
+    assert result.returncode == 1
+    assert "not a JSON object" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_apply_script_requires_event_path(tmp_path: Path) -> None:
+    result = _run_apply_script(tmp_path / "event.json", "{}", include_event_path=False)
+
+    assert result.returncode == 1
+    assert "GITHUB_EVENT_PATH is required" in result.stderr
+    assert "Traceback" not in result.stderr
+
+
+def test_apply_script_reports_missing_event_file(tmp_path: Path) -> None:
+    result = _run_apply_script(tmp_path / "missing.json", json.dumps({"number": 7}))
+
+    assert result.returncode == 1
+    assert "unreadable" in result.stderr
+    assert "Traceback" not in result.stderr
