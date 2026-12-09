@@ -119,9 +119,9 @@ def test_readme_mentions_every_cli_subcommand() -> None:
     assert "partial" in status
     assert "](" in status, "README status paragraph must include markdown links"
     for name in sorted(_cli_subcommand_names()):
-        assert name in status, (
-            f"README status paragraph must mention doc-lineage subcommand `{name}`"
-        )
+        assert (
+            name in status
+        ), f"README status paragraph must mention doc-lineage subcommand `{name}`"
 
 
 def _prose_only_status_paragraph() -> str:
@@ -196,16 +196,16 @@ def test_docx_by_id_not_described_as_pending() -> None:
         text = (REPO_ROOT / relative).read_text(encoding="utf-8")
         lowered = text.lower()
         flat = re.sub(r"\s+", " ", lowered)
-        assert "issue #15 remains pending" not in flat, (
-            f"{relative} contains stale 'issue #15 remains pending' claim"
-        )
-        assert "issue #15 completion remain pending" not in flat, (
-            f"{relative} contains stale 'issue #15 completion remain pending' claim"
-        )
+        assert (
+            "issue #15 remains pending" not in flat
+        ), f"{relative} contains stale 'issue #15 remains pending' claim"
+        assert (
+            "issue #15 completion remain pending" not in flat
+        ), f"{relative} contains stale 'issue #15 completion remain pending' claim"
         for sentence in _sentences(lowered):
-            assert not ("#15" in sentence and "pending" in sentence), (
-                f"{relative} describes issue #15 as pending: {sentence!r}"
-            )
+            assert not (
+                "#15" in sentence and "pending" in sentence
+            ), f"{relative} describes issue #15 as pending: {sentence!r}"
         assert NO_DOCX_LIMIT in flat, f"{relative} must state section pairing yields no DOCX"
         assert link in text, f"{relative} must link to the Comparison records section"
 
@@ -425,9 +425,9 @@ def test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch() -> 
         assert corrupted_name in delivery_text
         assert fixed_name in consumer_text
         assert corrupted_name not in consumer_text
-        assert delivery_text != consumer_text, (
-            f"{relative_path} already matches consumer fix; re-verify Gate on PR #240"
-        )
+        assert (
+            delivery_text != consumer_text
+        ), f"{relative_path} already matches consumer fix; re-verify Gate on PR #240"
 
 
 def test_sync_pr_240_simulated_regeneration_clears_delivery_n816() -> None:

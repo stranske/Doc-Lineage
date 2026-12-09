@@ -63,9 +63,9 @@ def test_sync_pr_240_gate_summary_check_passes_on_github() -> None:
 
     checks_payload = _github_api_get(f"/repos/{_REPO}/commits/{head_sha}/check-runs?per_page=100")
     conclusion = _check_run_conclusion(checks_payload, _GATE_SUMMARY_CHECK_NAME)
-    assert conclusion is not None, (
-        f"Gate check {_GATE_SUMMARY_CHECK_NAME!r} not found on sync PR #240 ({head_sha[:7]})"
-    )
+    assert (
+        conclusion is not None
+    ), f"Gate check {_GATE_SUMMARY_CHECK_NAME!r} not found on sync PR #240 ({head_sha[:7]})"
     assert conclusion == "success", (
         f"Gate check {_GATE_SUMMARY_CHECK_NAME!r} on sync PR #240 is {conclusion!r}, "
         "expected success after consumer fix merge and delivery regeneration"
