@@ -51,3 +51,10 @@ Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR 
 - No code change in this round; exact `python -m pytest -q` was not re-run because no code changed since round 5 and the sandbox socket artifact already documented stands.
 
 Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240.
+
+## Round 7 re-verification (2026-12-09)
+- Fresh `gh pr checks 240`: unchanged. Latest Gate run still 48289438566 — `generated delivery seal` fail, `detect changed files` fail, `summary` fail. No Gate run newer than 48289438566 exists; `python ci / lint-ruff` has still never run on a regenerated head.
+- PR #240: still OPEN, head still 63f3c9b. No regeneration by the consumer-sync automation.
+- Fresh `gh issue view 241`: still CLOSED, 3 comments, last (2026-12-09T09:58:58Z) is the #246 park. No new completed `sync-core` round, so T2/A2 remain unverifiable.
+
+Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240.
