@@ -18,3 +18,12 @@ Scope: verify regenerated PR #240 passes Gate `summary` and clears sync-core aft
 4. `python -m pytest -q` on main — attempted 2026-12-09 on this branch (main bb6a266 + this docs commit): the exact invocation fails in the local sandbox before collection because the `pytest-rerunfailures` plugin cannot bind a localhost socket (`PermissionError: [Errno 1] Operation not permitted`). With only that plugin disabled (`-p no:rerunfailures`), the suite runs: 817 passed, 1 skipped, 8 failed in 99s; the inspected failure (`test_sdist_includes_fact_key_map_fixture_with_export_tests`) fails for the same sandbox socket denial in its subprocess pytest call, i.e. an environment artifact, not a code defect. Main CI run 48272049091 (head bb6a266) concluded success, but the reusable CI workflow in stranske/Workflows invokes pytest as `pytest -p ci_test_growth` with extra arguments, so no run of the exact `python -m pytest -q` command on main exists yet. That exact invocation still must be arranged on a host without the sandbox socket restriction and its result recorded here.
 
 Status: acceptance criteria NOT yet met. This file records evidence only; it does not claim PR #240 passes.
+
+## Round 3 re-verification (2026-12-09, head 3210272)
+- PR #242: MERGED, merge commit bb6a266 (current main). No change.
+- PR #240: still OPEN, head 63f3c9b (hand-merge commit). Latest Gate run still 48289438566: `generated delivery seal` failure, `detect changed files` failure, `summary` failure, `python ci` skipped. No regeneration and no newer Gate run since round 2.
+- `maint-68-sync-consumer-repos.yml` does not exist in stranske/Doc-Lineage (workflow list 404); it cannot be triggered from this repo. Regeneration must come from the consumer-sync automation (stranske/Workflows).
+- Issue #241: CLOSED; no new sync-core round comment. Last comment parks unmet criteria in #246.
+- Ruff on main re-checked: All checks passed.
+
+Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240. This branch cannot satisfy them by code edit.
