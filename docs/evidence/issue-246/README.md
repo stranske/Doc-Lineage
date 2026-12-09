@@ -42,3 +42,12 @@ Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR 
 - Ruff on the named synced files: All checks passed. Exact `python -m pytest -q` in this sandbox: 806 passed, 1 skipped, 8 failed, 11 errors (environment artifacts; not a main-host run), so A1's exact-command clause remains unverified on a clean host.
 
 Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240. No code edit on this branch can seal or regenerate PR #240.
+
+## Round 6 re-verification (2026-12-09)
+- Fresh `gh pr checks 240`: unchanged. Latest Gate run still 48289438566 — `generated delivery seal` fail, `detect changed files` fail, `summary` fail; `python ci` skipped, so `python ci / lint-ruff` never ran. `gh run view 48289438566 --json jobs` confirms the same conclusions.
+- PR #240: still OPEN, head still 63f3c9b (hand-merge commit). No regeneration. PR #242: still MERGED (bb6a266).
+- Fresh `gh issue view 241`: still CLOSED, 3 comments, last is the #246 park. No new `sync-core` round.
+- `maint-68-sync-consumer-repos.yml`: still absent from this repo's workflow list; cannot be triggered here. Regeneration is owned by consumer-sync automation (stranske/Workflows).
+- No code change in this round; exact `python -m pytest -q` was not re-run because no code changed since round 5 and the sandbox socket artifact already documented stands.
+
+Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240.
