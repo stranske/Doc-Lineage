@@ -86,3 +86,11 @@ Conclusion changed in kind: T1/T2 and the PR #240-delivery parts of A1/A2 are no
 ## Round 10 re-verification (2026-12-09)
 - No state change since round 9. PR #240 still CLOSED-superseded; `gh pr checks 240` still shows Gate run 48289438566 (seal/detect/`summary` fail, `python ci` skipped). Issue #241 still CLOSED with 3 comments and no new `sync-core` round. No successor `sync/workflows-delivery` PR exists; main still bb6a266.
 - Decision needed from owner: run `close-or-refresh-delivery` in the consumer-sync automation (stranske/Workflows) to create a regenerated delivery, or close #246/#247 as superseded. This branch cannot do either.
+
+## Round 11 re-verification (2026-12-09)
+- Attempted `gh workflow run maint-68-sync-consumer-repos.yml --repo stranske/Doc-Lineage`: refused by orchestrator gh guard (production jobs are started by their own schedules/sync-core; dispatched agents may not start them). Workflow also absent from `gh workflow list` for this repo. Not triggered.
+- Re-ran Gate: `gh run rerun 48289438566` re-queued run 48289438566 on closed PR #240; completed `failure` — `resolve Gate PR context`=failure, `summary`=failure, `python ci`=skipped (so `python ci / lint-ruff` never ran), seal/detect skipped. Confirms a re-run on the stale sealed head cannot satisfy T1/A1.
+- `gh pr checks 240`: unchanged; `gh run view 48289438566 --json jobs` as above. PR #240 CLOSED at 63f3c9b, PR #242 MERGED bb6a266, main bb6a266, no open successor sync PR (open: #247, #245, #239, #238).
+- `gh issue view 241 --json comments,state`: CLOSED, 3 comments, last 2026-12-09T09:58:58Z (#246 park). No new completed `sync-core` round, so T2/A2 unverifiable.
+
+Conclusion unchanged: T1/T2/A1/A2 NOT done. They need sync-core/`close-or-refresh-delivery` in stranske/Workflows to create a regenerated, re-sealed delivery; this branch cannot start that production job.
