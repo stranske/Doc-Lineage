@@ -65,3 +65,12 @@ Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR 
 - Fresh `gh issue view 241`: still CLOSED, 3 comments, no new completed `sync-core` round.
 
 Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR #240.
+
+## Round 9 re-verification (2026-12-09)
+- PR #240: now CLOSED (2026-12-09T14:36:23Z, unmerged). Closing comment: "Closing this generated delivery as no longer current. delivery_reason: desired_tree_mismatch, delivery_disposition: superseded, next_command: close-or-refresh-delivery." No successor `sync/workflows-delivery` PR is open.
+- `gh pr checks 240`: unchanged terminal state. Latest Gate run still 48289438566 — `generated delivery seal` fail, `detect changed files` fail, `summary` fail. `gh run view 48289438566 --json jobs` confirms: seal=failure, summary=failure, `python ci`=skipped, so `python ci / lint-ruff` never ran on this head.
+- `gh issue view 241 --json comments,state`: still CLOSED, 3 comments, last is the #246 park (2026-12-09T09:58:58Z). No new completed `sync-core` round.
+- `maint-68-sync-consumer-repos.yml`: still absent from this repo; regeneration remains owned by consumer-sync automation (stranske/Workflows). Open PR #245 (`fix(sync): restore ruff-clean exception tuple names`) is a related but separate fix, not a regenerated #240.
+- Ruff spot check on the named synced files: All checks passed. Exact `python -m pytest -q` not re-run locally (full suite; CI owns it, and the sandbox socket artifact from round 5 stands).
+
+Conclusion changed in kind: T1/T2/A1/A2 are no longer merely blocked — as literally written against PR #240 they are unsatisfiable, because #240 is closed-superseded and will never be regenerated. They can only be satisfied by re-scoping to the next regenerated sync delivery (or closing #246 as superseded). No code edit on this branch can change that.
