@@ -94,3 +94,7 @@ Conclusion changed in kind: T1/T2 and the PR #240-delivery parts of A1/A2 are no
 - `gh issue view 241 --json comments,state`: CLOSED, 3 comments, last 2026-12-09T09:58:58Z (#246 park). No new completed `sync-core` round, so T2/A2 unverifiable.
 
 Conclusion unchanged: T1/T2/A1/A2 NOT done. They need sync-core/`close-or-refresh-delivery` in stranske/Workflows to create a regenerated, re-sealed delivery; this branch cannot start that production job.
+
+## Round 12 re-verification (2026-12-09, final keepalive round)
+- Fresh checks confirm no change: PR #240 still CLOSED at `63f3c9b` (closed 2026-12-09T14:36:23Z, superseded, no successor open — open PRs are only #247, #245, #239, #238). Issue #241 still CLOSED with 3 comments and no new completed `sync-core` round. `maint-68-sync-consumer-repos.yml` still absent from this repo.
+- Therefore T1, T2, A1, and A2 remain NOT done and, as written against PR #240, unsatisfiable from this branch. No code edit here can regenerate or re-seal a delivery, trigger the production sync job, or create the required `sync-core` round. Closing action is for the repo owner: run `close-or-refresh-delivery` in stranske/Workflows and re-scope the criteria to the new delivery, or close #246/#247 as superseded. A1's `python -m pytest -q` on main clause remains separately actionable only on a clean host without the documented sandbox socket restriction.
