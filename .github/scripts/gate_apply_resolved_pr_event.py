@@ -28,7 +28,12 @@ def apply_resolved_pr_event(*, event_path: Path, gate_pr_json: str) -> None:
     if not raw or raw == "null":
         return
     event = json.loads(event_path.read_text(encoding="utf-8"))
+    if not isinstance(event, dict):
+        raise RuntimeError("GitHub event payload is not a JSON object")
     resolved = json.loads(raw)
+    number = resolved.get("number") if isinstance(resolved, dict) else None
+    if not isinstance(resolved, dict) or not isinstance(number, int) or isinstance(number, bool):
+        raise RuntimeError("Resolved Gate PR metadata is missing a PR number")
     original = event.get("pull_request")
     if original and _binding_identity(original) != _binding_identity(resolved):
         raise RuntimeError("Resolved Gate PR identity differs from the original event")
@@ -49,6 +54,9 @@ def main() -> int:
         )
     except json.JSONDecodeError as exc:
         print(f"Gate PR metadata is malformed: {exc}", file=sys.stderr)
+        return 1
+    except OSError as exc:
+        print(f"Gate PR event file is unreadable: {exc}", file=sys.stderr)
         return 1
     except RuntimeError as exc:
         print(exc, file=sys.stderr)
