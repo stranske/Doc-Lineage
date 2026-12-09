@@ -132,6 +132,11 @@ ignore = [
     "E501",  # line too long (handled by formatter)
 ]
 
+[tool.ruff.lint.per-file-ignores]
+# scripts/ and tools/ are synced from stranske/Workflows, which does not enable "N".
+"scripts/**/*.py" = ["N806", "N816"]
+"tools/**/*.py" = ["N806", "N816"]
+
 [tool.ruff.lint.isort]
 known-first-party = ["doc_lineage", "tools"]
 
