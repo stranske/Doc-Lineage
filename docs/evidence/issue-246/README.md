@@ -74,3 +74,7 @@ Conclusion unchanged: T1/T2/A1/A2 remain blocked on external regeneration of PR 
 - Ruff spot check on the named synced files: All checks passed. Exact `python -m pytest -q` not re-run locally (full suite; CI owns it, and the sandbox socket artifact from round 5 stands).
 
 Conclusion changed in kind: T1/T2/A1/A2 are no longer merely blocked — as literally written against PR #240 they are unsatisfiable, because #240 is closed-superseded and will never be regenerated. They can only be satisfied by re-scoping to the next regenerated sync delivery (or closing #246 as superseded). No code edit on this branch can change that.
+
+## Round 10 re-verification (2026-12-09)
+- No state change since round 9. PR #240 still CLOSED-superseded; `gh pr checks 240` still shows Gate run 48289438566 (seal/detect/`summary` fail, `python ci` skipped). Issue #241 still CLOSED with 3 comments and no new `sync-core` round. No successor `sync/workflows-delivery` PR exists; main still bb6a266.
+- Decision needed from owner: run `close-or-refresh-delivery` in the consumer-sync automation (stranske/Workflows) to create a regenerated delivery, or close #246/#247 as superseded. This branch cannot do either.
