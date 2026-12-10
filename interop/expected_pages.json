@@ -1,0 +1,15 @@
+{
+  "schema_version": "interop-expected-pages/v1",
+  "facts": [
+    {
+      "ontology_key": "fees.management_fee_rate",
+      "step": 0,
+      "page_index": 0
+    },
+    {
+      "ontology_key": "fees.management_fee_rate",
+      "step": 1,
+      "page_index": 0
+    }
+  ]
+}
