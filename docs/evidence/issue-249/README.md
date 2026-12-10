@@ -17,8 +17,9 @@ unattributed `summary` finding. Every value below was read from GitHub on 2026-1
 
 ## Commands and output
 
-Rows under a `--json` command are condensed summaries of its JSON output (field values in
-the order the command names them), not the raw JSON. Raw JSON is shown where it was `[]`.
+Rows under a `--json` command are condensed summaries of its JSON output, not the raw JSON.
+Field values appear in the order the command names them, except that `title` is always the
+last column. Raw JSON is shown where it was `[]`.
 
 Workflows sync runs after #245 merged (`maint-68-sync-consumer-repos.yml`):
 
@@ -41,7 +42,9 @@ gh pr list --repo stranske/Doc-Lineage --head sync/workflows-delivery --state al
 The `--state open` query from the issue returns `[]` because the delivery PR it looks for
 (#251) merged about 18 minutes after it opened. The query is still the right one; it just
 ran after the PR had closed. #251 is the only delivery PR created after
-2026-12-09T17:53:24Z.
+2026-12-09T17:53:24Z. Re-run in round 3 (2026-12-10): `--state open` still returns `[]`,
+and `--state all` still shows #251 as the newest delivery PR. The literal AC1 query cannot
+print #251 again unless a new sync reopens `sync/workflows-delivery`.
 
 AC2, Gate `summary` on the delivery head:
 
