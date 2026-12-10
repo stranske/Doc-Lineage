@@ -44,7 +44,11 @@ The `--state open` query from the issue returns `[]` because the delivery PR it 
 ran after the PR had closed. #251 is the only delivery PR created after
 2026-12-09T17:53:24Z. Re-run in round 3 (2026-12-10): `--state open` still returns `[]`,
 and `--state all` still shows #251 as the newest delivery PR. The literal AC1 query cannot
-print #251 again unless a new sync reopens `sync/workflows-delivery`.
+print #251 again unless a new sync reopens `sync/workflows-delivery`. Round 4
+(2026-12-10T16:46Z): `--state open` still `[]`; the `sync/workflows-delivery` branch no
+longer exists (`gh api repos/stranske/Doc-Lineage/branches/sync/workflows-delivery` returns
+404); the newest `maint-68-sync-consumer-repos.yml` run is still `48479025945` (05:22Z). A1
+can only print a PR after the next maint-68 run that changes Doc-Lineage opens a new one.
 
 AC2, Gate `summary` on the delivery head:
 
