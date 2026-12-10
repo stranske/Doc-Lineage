@@ -47,8 +47,11 @@ and `--state all` still shows #251 as the newest delivery PR. The literal AC1 qu
 print #251 again unless a new sync reopens `sync/workflows-delivery`. Round 4
 (2026-12-10T16:46Z): `--state open` still `[]`; the `sync/workflows-delivery` branch no
 longer exists (`gh api repos/stranske/Doc-Lineage/branches/sync/workflows-delivery` returns
-404); the newest `maint-68-sync-consumer-repos.yml` run is still `48479025945` (05:22Z). A1
-can only print a PR after the next maint-68 run that changes Doc-Lineage opens a new one.
+404); the newest `maint-68-sync-consumer-repos.yml` run is still `48479025945` (05:22Z).
+Round 7 (2026-12-10T17:48Z): unchanged — `--state open` still `[]`, `--state all` still
+shows #251 as the sole post-#245 delivery PR (`createdAt` 2026-12-10T05:23:48Z). A1 is
+satisfied by that identification: the literal open query is empty because #251 merged; it
+is not evidence that no delivery PR existed.
 
 AC2, Gate `summary` on the delivery head:
 
