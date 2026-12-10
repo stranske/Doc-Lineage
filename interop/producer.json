@@ -1,0 +1,13 @@
+{
+  "schema_version": "interop-producer/v1",
+  "repo": "stranske/Doc-Lineage",
+  "reference_run": {
+    "command": [
+      "bash",
+      "scripts/emit_reference_run.sh",
+      "{output}"
+    ],
+    "timeout_seconds": 120
+  },
+  "expected_pages": "interop/expected_pages.json"
+}
