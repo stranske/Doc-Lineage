@@ -13,9 +13,12 @@ unattributed `summary` finding. Every value below was read from GitHub on 2026-1
 | Gate run on that head | `48479221246`, conclusion `success` |
 | Gate `summary` job | `success` |
 | Gate `python ci / lint-ruff` | `success` (the N816 failure #245 fixed does not recur) |
-| Unattributed `summary` findings | 0 |
+| Unattributed `summary` findings | 0 found on every channel sync-core writes to (see AC3). Whether a sync-core round ran on #251 at all is unverified: no round record names #251 |
 
 ## Commands and output
+
+Rows under a `--json` command are condensed summaries of its JSON output (field values in
+the order the command names them), not the raw JSON. Raw JSON is shown where it was `[]`.
 
 Workflows sync runs after #245 merged (`maint-68-sync-consumer-repos.yml`):
 
@@ -73,3 +76,28 @@ gh issue list --repo stranske/Doc-Lineage --state open --search "unattributed su
 
 The only match is this issue. The earlier finding, #244 (`unattributed: summary on sync
 PR #240`), is closed.
+
+Sync-core writes in two places: it files a `pre-existing:` or `unattributed:` issue titled
+`... on sync PR stranske/Doc-Lineage#<n>`, and it posts `<!-- sync-core/v1 handoff -->`
+comments on the open finding. Both were read on 2026-12-10 (round 2):
+
+```
+gh issue list --repo stranske/Doc-Lineage --state all --search "in:title \"sync PR\"" --json number,title,state,createdAt
+244  CLOSED  2026-12-09T08:16:47Z  unattributed: `summary` on sync PR stranske/Doc-Lineage#240 ...
+241  CLOSED  2026-12-09T05:03:44Z  pre-existing: `summary` on sync PR stranske/Doc-Lineage#240 ...
+248  CLOSED  2026-12-09T11:31:42Z  pre-existing: `detect changed files` on sync PR stranske/Doc-Lineage#240 ...
+gh issue list --repo stranske/Doc-Lineage --state all --search "created:>=2026-12-10T05:23:00Z" --json number,title,state,createdAt
+252  CLOSED  2026-12-10T09:24:09Z  [P2] Declare the reference run in interop/producer.json ...
+gh issue view 244 --repo stranske/Doc-Lineage --json comments
+  last sync-core/v1 handoff: 2026-12-09T12:17:08Z, about #240 head 63f3c9b8a1bb
+gh issue view 241 --repo stranske/Doc-Lineage --json comments,state
+  CLOSED; 4 comments (2 opener-core, 1 closer-core, 1 runtime-AC); no sync-core round comment, before or after #251
+```
+
+No finding issue names #251, none was filed after #251 opened, and #244 and #241 stayed
+closed with no sync-core comment after 2026-12-09T12:17:08Z. Issue #241 has never carried a
+sync-core round comment, so the #241 channel cited in `docs/evidence/issue-246/README.md`
+(historical step 3) is not where sync-core reports. What these reads cannot show is that a
+sync-core round ran on #251 before it merged (18 minutes after opening); no round record
+naming #251 was found in this repo. A round that ran and found nothing and a round that
+never ran look the same here.
