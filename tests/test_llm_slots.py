@@ -46,6 +46,21 @@ def test_primary_openai_slot_uses_reviewed_runtime_model(
     )
 
 
+def test_explicit_slot_config_loads_gpt_5_5_when_registry_allows_it(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    registry_path = tmp_path / "model_registry.json"
+    registry = {
+        "models": [{"provider": PROVIDER_OPENAI, "model_id": "gpt-5.5", "lifecycle": "current"}],
+        "selections": [],
+    }
+    registry_path.write_text(json.dumps(registry), encoding="utf-8")
+    monkeypatch.setenv(ENV_MODEL_REGISTRY_CONFIG, str(registry_path))
+    monkeypatch.setenv(ENV_SLOT_CONFIG, str(SLOT_CONFIG_PATH))
+
+    assert load_slot_config()[:1] == [SlotDefinition("slot1", PROVIDER_OPENAI, "gpt-5.5")]
+
+
 def test_slot_config_has_no_unmarked_gpt_5_4_references() -> None:
     config_lines = SLOT_CONFIG_PATH.read_text(encoding="utf-8").splitlines()
     unmarked_references = [
