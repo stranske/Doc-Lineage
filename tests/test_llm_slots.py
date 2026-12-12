@@ -1,6 +1,18 @@
 import json
 from pathlib import Path
 
+import pytest
+
+from tools.llm_registry import (
+    DEFAULT_SELECTION_PROFILE,
+    ENV_MODEL_REGISTRY_CONFIG,
+    ENV_SLOT_CONFIG,
+    PROVIDER_OPENAI,
+    SlotDefinition,
+    load_slot_config,
+    select_model_for_profile,
+)
+
 SLOT_CONFIG_PATH = Path(__file__).resolve().parents[1] / "config" / "llm_slots.json"
 
 
@@ -9,6 +21,18 @@ def test_primary_openai_slot_pins_gpt_5_5() -> None:
 
     assert primary_slot["provider"] == "openai"
     assert primary_slot["model"] == "gpt-5.5"
+
+
+def test_primary_openai_slot_uses_reviewed_runtime_model(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.delenv(ENV_SLOT_CONFIG, raising=False)
+    monkeypatch.delenv(ENV_MODEL_REGISTRY_CONFIG, raising=False)
+
+    reviewed_model = select_model_for_profile(
+        provider=PROVIDER_OPENAI, profile=DEFAULT_SELECTION_PROFILE
+    )
+
+    assert reviewed_model
+    assert load_slot_config()[0] == SlotDefinition("slot1", PROVIDER_OPENAI, reviewed_model)
 
 
 def test_slot_config_has_no_unmarked_gpt_5_4_references() -> None:
