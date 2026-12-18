@@ -480,6 +480,20 @@ def test_hash_consistent_malformed_ingest_fails_lookup_after_valid_creation(
     assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
 
 
+@pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))
+def test_hash_consistent_malformed_ingest_fails_load_section_ingest(
+    runs: tuple[Path, Path],
+    tmp_path: Path,
+    malformation: HashConsistentMalformation,
+) -> None:
+    left, _ = runs
+    shifted = tmp_path / f"shifted-{malformation}"
+    shutil.copytree(left, shifted)
+    apply_hash_consistent_malformation(shifted, malformation)
+    with pytest.raises(ValueError, match=rf"^{MALFORMATION_DIAGNOSTICS[malformation]}$"):
+        load_section_ingest(shifted)
+
+
 def _validate_ingest_evidence_without_locator_compare(
     digest: str,
     payload: dict[str, Any],
