@@ -37,6 +37,7 @@ HashConsistentMalformation = Literal[
     "unreadable_page",
     "missing_segment_evidence",
     "shifted_locator",
+    "boolean_locator_order",
 ]
 
 MALFORMATION_DIAGNOSTICS: dict[HashConsistentMalformation, str] = {
@@ -44,6 +45,7 @@ MALFORMATION_DIAGNOSTICS: dict[HashConsistentMalformation, str] = {
     "unreadable_page": "ingest coverage provenance mismatch",
     "missing_segment_evidence": "missing segment evidence reference",
     "shifted_locator": "segment/evidence provenance mismatch",
+    "boolean_locator_order": "segment/evidence provenance mismatch",
 }
 
 
@@ -187,12 +189,22 @@ def apply_hash_consistent_malformation(run: Path, kind: HashConsistentMalformati
         ]
         manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
     else:
-        evidence_path = next((run / "evidence").glob("*.json")).relative_to(run).as_posix()
+        evidence_path = next(
+            path
+            for path in (run / "evidence").glob("*.json")
+            if json.loads(path.read_bytes())["locator"]["order"] == 1
+        )
 
-        def _shift_locator(payload: dict[str, Any]) -> None:
-            payload["locator"] = {"page": 20, "order": payload["locator"]["order"]}
+        def _change_locator(payload: dict[str, Any]) -> None:
+            if kind == "boolean_locator_order":
+                payload["locator"]["order"] = True
+            else:
+                segments = json.loads((run / "segments.json").read_bytes())["segments"]
+                other_page = segments[-1]["page"] - 1
+                assert other_page != payload["locator"]["page"]
+                payload["locator"]["page"] = other_page
 
-        _rewrite_ingest_json(run, evidence_path, _shift_locator)
+        _rewrite_ingest_json(run, evidence_path.relative_to(run).as_posix(), _change_locator)
 
 
 def test_independent_ingest_compare_lookup_replay(runs: tuple[Path, Path], tmp_path: Path) -> None:

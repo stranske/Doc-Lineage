@@ -214,7 +214,7 @@ def validate_ingest_segment_evidence(
             validate_contract_record("evidence-object-v1", persisted)
         except ValidationError as exc:
             raise ValueError(f"invalid evidence-object-v1: {exc.message}") from exc
-        if persisted != evidence:
+        if persisted != evidence or type(persisted["locator"]["order"]) is not int:
             raise ValueError("segment/evidence provenance mismatch")
     if set(artifacts) != expected_paths:
         raise ValueError("unexpected or unreferenced ingest evidence artifact")
