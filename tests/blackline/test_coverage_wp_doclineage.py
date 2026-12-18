@@ -277,6 +277,24 @@ def test_load_section_ingest_rejects_invalid_segment_content_order_binding(
         load_section_ingest(valid_ingest)
 
 
+def test_load_section_ingest_rejects_missing_coverage(valid_ingest: Path) -> None:
+    def mod(p: dict[str, Any]) -> None:
+        del p["coverage"]
+
+    _update_segments(valid_ingest, mod)
+    with pytest.raises(ValueError, match=r"^missing ingest coverage$"):
+        load_section_ingest(valid_ingest)
+
+
+def test_load_section_ingest_rejects_coverage_provenance_mismatch(valid_ingest: Path) -> None:
+    def mod(p: dict[str, Any]) -> None:
+        p["coverage"]["pages_total"] = 1
+
+    _update_segments(valid_ingest, mod)
+    with pytest.raises(ValueError, match=r"^ingest coverage provenance mismatch$"):
+        load_section_ingest(valid_ingest)
+
+
 # --- Group 3: _section_comparison ---
 
 

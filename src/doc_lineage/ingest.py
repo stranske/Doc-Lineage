@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from doc_lineage.extract.variables import VerifiedIngest
@@ -139,6 +139,35 @@ def build_evidence_objects(
         )
         for segment in segments
     )
+
+
+def validate_ingest_coverage(payload: Mapping[str, Any], segments: Sequence[Segment]) -> None:
+    """Reject segments payloads whose coverage block disagrees with page facts."""
+    coverage = payload.get("coverage")
+    if not isinstance(coverage, dict):
+        raise ValueError("missing ingest coverage")
+    counts = [
+        coverage.get(key)
+        for key in ("pages_total", "pages_with_text_layer", "pages_recognized", "pages_unreadable")
+    ]
+    if any(type(count) is not int or count < 0 for count in counts):
+        raise ValueError("invalid ingest coverage counts")
+    integer_counts = cast(list[int], counts)
+    unreadable = payload.get("unreadable_pages")
+    if (
+        coverage["pages_total"] < max(s.page for s in segments)
+        or coverage["pages_total"] != sum(integer_counts[1:])
+        or not isinstance(unreadable, list)
+        or any(
+            type(page) is not int or not 1 <= page <= coverage["pages_total"] for page in unreadable
+        )
+        or len(set(unreadable)) != len(unreadable)
+        or len(unreadable) != coverage["pages_unreadable"]
+        or set(unreadable) & {s.page for s in segments}
+        or coverage.get("status") != ("partial" if unreadable else "complete")
+        or len({s.page for s in segments}) + len(unreadable) != coverage["pages_total"]
+    ):
+        raise ValueError("ingest coverage provenance mismatch")
 
 
 def build_manifest(
