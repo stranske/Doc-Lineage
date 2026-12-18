@@ -35,6 +35,7 @@ ROOT = Path(__file__).resolve().parents[2]
 HashConsistentMalformation = Literal[
     "page_beyond_coverage",
     "unreadable_page",
+    "duplicate_segment_page",
     "missing_segment_evidence",
     "shifted_locator",
     "boolean_locator_order",
@@ -43,6 +44,7 @@ HashConsistentMalformation = Literal[
 MALFORMATION_DIAGNOSTICS: dict[HashConsistentMalformation, str] = {
     "page_beyond_coverage": "ingest coverage provenance mismatch",
     "unreadable_page": "ingest coverage provenance mismatch",
+    "duplicate_segment_page": "invalid segments payload",
     "missing_segment_evidence": "missing segment evidence reference",
     "shifted_locator": "segment/evidence provenance mismatch",
     "boolean_locator_order": "segment/evidence provenance mismatch",
@@ -179,6 +181,15 @@ def apply_hash_consistent_malformation(run: Path, kind: HashConsistentMalformati
             }
 
         _rewrite_ingest_json(run, "segments.json", _mark_first_page_unreadable)
+    elif kind == "duplicate_segment_page":
+        target = run / "segments.json"
+        # Keep the valid page last so a last-key-wins decoder misses the conflict.
+        raw, replacements = re.subn(
+            rb'"page"\s*:', b'"page": 0, "page":', target.read_bytes(), count=1
+        )
+        assert replacements == 1
+        target.write_bytes(raw)
+        _sync_manifest_artifact(run, "segments.json", raw)
     elif kind == "missing_segment_evidence":
         manifest_path = run / "artifact-manifest.json"
         manifest = json.loads(manifest_path.read_bytes())

@@ -34,6 +34,7 @@ from doc_lineage.ingest import (
     SEGMENTS_FILENAME,
     SEGMENTS_SCHEMA_VERSION,
     Segment,
+    reject_duplicate_json_keys,
     validate_ingest_coverage,
     validate_ingest_segment_evidence,
 )
@@ -271,9 +272,13 @@ def _canonical_bytes(value: Any) -> bytes:
     ).encode()
 
 
-def _json_object(raw: bytes, description: str) -> dict[str, Any]:
+def _json_object(
+    raw: bytes, description: str, *, reject_duplicate_keys: bool = False
+) -> dict[str, Any]:
     try:
-        value = json.loads(raw)
+        value = json.loads(
+            raw, object_pairs_hook=reject_duplicate_json_keys if reject_duplicate_keys else None
+        )
         if not isinstance(value, dict):
             raise ValueError("expected object")
         _canonical_bytes(value)
@@ -344,7 +349,7 @@ def load_section_ingest(
     if SEGMENTS_FILENAME not in artifacts:
         raise ValueError("missing segments artifact binding")
     segment_bytes = artifacts[SEGMENTS_FILENAME]
-    payload = _json_object(segment_bytes, "segments payload")
+    payload = _json_object(segment_bytes, "segments payload", reject_duplicate_keys=True)
     if (
         payload.get("schema_version") != SEGMENTS_SCHEMA_VERSION
         or payload.get("source_sha256") != digest
