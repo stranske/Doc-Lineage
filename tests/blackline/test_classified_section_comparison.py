@@ -13,6 +13,11 @@ from typing import Any
 
 import pytest
 from reportlab.pdfgen import canvas
+from tests.blackline.test_comparison_run_cli import (
+    MALFORMATION_DIAGNOSTICS,
+    HashConsistentMalformation,
+    apply_hash_consistent_malformation,
+)
 
 import doc_lineage.blackline as blackline
 from doc_lineage.blackline import (
@@ -23,11 +28,6 @@ from doc_lineage.blackline import (
 )
 from doc_lineage.compare.classify import load_class_catalog, load_tier_catalog
 from doc_lineage.identity import sha256_bytes
-from tests.blackline.test_comparison_run_cli import (
-    MALFORMATION_DIAGNOSTICS,
-    HashConsistentMalformation,
-    apply_hash_consistent_malformation,
-)
 
 ROOT = Path(__file__).resolve().parents[2]
 
