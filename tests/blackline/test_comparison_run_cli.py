@@ -480,6 +480,31 @@ def test_hash_consistent_malformed_ingest_fails_lookup_after_valid_creation(
     assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
 
 
+def _validate_ingest_evidence_without_locator_compare(
+    digest: str,
+    payload: dict[str, Any],
+    segments: list[Segment],
+    artifacts: dict[str, bytes],
+    *,
+    retained_original: str | None = None,
+) -> None:
+    """Mirror omitting ``persisted != evidence`` in ``validate_ingest_segment_evidence``."""
+    from doc_lineage.ingest import SEGMENTS_FILENAME, build_evidence_objects
+
+    backend = payload.get("backend")
+    expected = build_evidence_objects(segments, source_id=digest, backend=backend)
+    expected_paths = {SEGMENTS_FILENAME}
+    if retained_original is not None and retained_original in artifacts:
+        expected_paths.add(retained_original)
+    for evidence in expected:
+        path = f"evidence/{evidence['evidence_id']}.json"
+        expected_paths.add(path)
+        if path not in artifacts:
+            raise ValueError("missing segment evidence reference")
+    if set(artifacts) != expected_paths:
+        raise ValueError("unexpected or unreferenced ingest evidence artifact")
+
+
 def test_deliberate_break_shifted_locator_requires_evidence_compare(
     runs: tuple[Path, Path],
 ) -> None:
@@ -495,33 +520,11 @@ def test_deliberate_break_omitted_locator_compare_accepts_shifted_locator(
 ) -> None:
     """Regression guard: without persisted-vs-expected evidence equality, drift loads."""
     import doc_lineage.blackline as blackline_mod
+    import doc_lineage.ingest as ingest_mod
 
-    def validate_without_locator_compare(
-        digest: str,
-        payload: dict[str, Any],
-        segments: list[Segment],
-        artifacts: dict[str, bytes],
-        *,
-        retained_original: str | None = None,
-    ) -> None:
-        from doc_lineage.ingest import SEGMENTS_FILENAME, build_evidence_objects
-
-        backend = payload.get("backend")
-        expected = build_evidence_objects(segments, source_id=digest, backend=backend)
-        expected_paths = {SEGMENTS_FILENAME}
-        if retained_original is not None and retained_original in artifacts:
-            expected_paths.add(retained_original)
-        for evidence in expected:
-            path = f"evidence/{evidence['evidence_id']}.json"
-            expected_paths.add(path)
-            if path not in artifacts:
-                raise ValueError("missing segment evidence reference")
-        if set(artifacts) != expected_paths:
-            raise ValueError("unexpected or unreferenced ingest evidence artifact")
-
-    monkeypatch.setattr(
-        blackline_mod, "validate_ingest_segment_evidence", validate_without_locator_compare
-    )
+    stub = _validate_ingest_evidence_without_locator_compare
+    monkeypatch.setattr(ingest_mod, "validate_ingest_segment_evidence", stub)
+    monkeypatch.setattr(blackline_mod, "validate_ingest_segment_evidence", stub)
     left, _ = runs
     apply_hash_consistent_malformation(left, "shifted_locator")
     load_section_ingest(left)
