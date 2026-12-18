@@ -9,8 +9,9 @@ import re
 import shutil
 import subprocess
 import sys
+from collections.abc import Callable
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pytest
 from reportlab.pdfgen import canvas
@@ -22,9 +23,24 @@ from doc_lineage.blackline import (
     lineage_edge_for,
     load_section_comparison,
 )
+from doc_lineage.identity import sha256_bytes
 from doc_lineage.ingest import Segment
 
 ROOT = Path(__file__).resolve().parents[2]
+
+HashConsistentMalformation = Literal[
+    "page_beyond_coverage",
+    "unreadable_page",
+    "missing_segment_evidence",
+    "shifted_locator",
+]
+
+MALFORMATION_DIAGNOSTICS: dict[HashConsistentMalformation, str] = {
+    "page_beyond_coverage": "ingest coverage provenance mismatch",
+    "unreadable_page": "ingest coverage provenance mismatch",
+    "missing_segment_evidence": "missing segment evidence reference",
+    "shifted_locator": "segment/evidence provenance mismatch",
+}
 
 
 def cli(*args: object, cwd: Path) -> subprocess.CompletedProcess[str]:
@@ -69,6 +85,70 @@ def make_runs(root: Path) -> tuple[Path, Path]:
 @pytest.fixture
 def runs(tmp_path: Path) -> tuple[Path, Path]:
     return make_runs(tmp_path)
+
+
+def _sync_manifest_artifact(run: Path, relative: str, raw: bytes) -> None:
+    manifest_path = run / "artifact-manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    for entry in manifest["artifacts"]:
+        if entry["path"] == relative:
+            entry.update(sha256=sha256_bytes(raw), bytes=len(raw))
+    manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
+
+
+def _rewrite_ingest_json(
+    run: Path,
+    relative: str,
+    change: Callable[[dict[str, Any]], None],
+    *,
+    rehash: bool = True,
+) -> None:
+    target = run / relative
+    payload = json.loads(target.read_bytes())
+    change(payload)
+    raw = json.dumps(payload, indent=2).encode()
+    target.write_bytes(raw)
+    if rehash:
+        _sync_manifest_artifact(run, relative, raw)
+
+
+def apply_hash_consistent_malformation(run: Path, kind: HashConsistentMalformation) -> None:
+    """Mutate a persisted ingest so manifest digests still match on-disk bytes."""
+    if kind == "page_beyond_coverage":
+        _rewrite_ingest_json(
+            run,
+            "segments.json",
+            lambda payload: payload["coverage"].update(pages_total=1),
+        )
+    elif kind == "unreadable_page":
+        coverage = json.loads((run / "segments.json").read_bytes())["coverage"]
+
+        def _mark_first_page_unreadable(payload: dict[str, Any]) -> None:
+            payload["unreadable_pages"] = [1]
+            payload["coverage"] = {
+                **coverage,
+                "status": "partial",
+                "pages_unreadable": 1,
+                "pages_with_text_layer": coverage["pages_with_text_layer"] - 1,
+            }
+
+        _rewrite_ingest_json(run, "segments.json", _mark_first_page_unreadable)
+    elif kind == "missing_segment_evidence":
+        manifest_path = run / "artifact-manifest.json"
+        manifest = json.loads(manifest_path.read_bytes())
+        manifest["artifacts"] = [
+            entry
+            for entry in manifest["artifacts"]
+            if entry["path"] == "segments.json" or entry["path"].startswith("source-")
+        ]
+        manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
+    else:
+        evidence_path = next((run / "evidence").glob("*.json")).relative_to(run).as_posix()
+
+        def _shift_locator(payload: dict[str, Any]) -> None:
+            payload["locator"] = {"page": 20, "order": payload["locator"]["order"]}
+
+        _rewrite_ingest_json(run, evidence_path, _shift_locator)
 
 
 def test_independent_ingest_compare_lookup_replay(runs: tuple[Path, Path], tmp_path: Path) -> None:
@@ -265,3 +345,39 @@ def test_options_and_order_bind_new_comparison_identity(
         records.append(load_section_comparison(cid, store=store))
     assert len({r["comparison_id"] for r in records}) == 3
     assert len({r["identity_sha256"] for r in records}) == 3
+
+
+@pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))
+def test_hash_consistent_malformed_ingest_fails_creation_without_publication(
+    runs: tuple[Path, Path],
+    tmp_path: Path,
+    malformation: HashConsistentMalformation,
+) -> None:
+    left, right = runs
+    apply_hash_consistent_malformation(left, malformation)
+    store = tmp_path / "never-published"
+    result = cli("pair-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert MALFORMATION_DIAGNOSTICS[malformation] in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not store.exists(), "INVALID_INPUT_MUST_NOT_PUBLISH"
+
+
+@pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))
+def test_hash_consistent_malformed_ingest_fails_lookup_after_valid_creation(
+    runs: tuple[Path, Path],
+    tmp_path: Path,
+    malformation: HashConsistentMalformation,
+) -> None:
+    left, right = runs
+    store = tmp_path / "store"
+    cid = create_section_comparison(left, right, store=store)
+    apply_hash_consistent_malformation(left, malformation)
+    snapshot = {p.name: p.read_bytes() for p in store.iterdir()}
+    result = cli("lookup-section-pairing", cid, "--store", store, cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert MALFORMATION_DIAGNOSTICS[malformation] in result.stderr
+    assert "Traceback" not in result.stderr
+    assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot

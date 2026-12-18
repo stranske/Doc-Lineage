@@ -26,6 +26,7 @@ from doc_lineage.ingest import (
     Segment,
     build_evidence_objects,
     validate_ingest_coverage,
+    validate_ingest_segment_evidence,
 )
 from doc_lineage.schema.validation import load_contract_schema, validate_contract_record
 
@@ -171,17 +172,15 @@ def load_ingest(ingest_dir: Path, source: Path) -> VerifiedIngest:
     # Earlier main ingests predate retained snapshots; validate one when present.
     if original_path in artifacts:
         expected_paths.add(original_path)
+    validate_ingest_segment_evidence(
+        digest,
+        payload,
+        segments,
+        artifacts,
+        retained_original=original_path if original_path in artifacts else None,
+    )
     for evidence in expected:
-        path = f"evidence/{evidence['evidence_id']}.json"
-        expected_paths.add(path)
-        if path not in artifacts:
-            raise ValueError("missing segment evidence reference")
-        persisted = _object(artifacts[path])
-        validate("evidence-object-v1", persisted)
-        if persisted != evidence:
-            raise ValueError("segment/evidence provenance mismatch")
-    if set(artifacts) != expected_paths:
-        raise ValueError("unexpected or unreferenced ingest evidence artifact")
+        expected_paths.add(f"evidence/{evidence['evidence_id']}.json")
     if {
         p.relative_to(root).as_posix() for p in (root / "evidence").glob("*.json")
     } != expected_paths - {SEGMENTS_FILENAME, original_path}:

@@ -35,6 +35,7 @@ from doc_lineage.ingest import (
     SEGMENTS_SCHEMA_VERSION,
     Segment,
     validate_ingest_coverage,
+    validate_ingest_segment_evidence,
 )
 from doc_lineage.persistence import publish_exclusive
 from doc_lineage.schema.validation import validate_contract_record
@@ -377,6 +378,13 @@ def load_section_ingest(
         segments.append(segment)
         segment_index[segment.segment_id] = segment
     validate_ingest_coverage(payload, segments)
+    validate_ingest_segment_evidence(
+        digest,
+        payload,
+        segments,
+        artifacts,
+        retained_original=original_name,
+    )
     binding = {
         "source_sha256": digest,
         "segments_sha256": sha256_bytes(segment_bytes),
