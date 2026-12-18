@@ -170,6 +170,15 @@ def validate_ingest_coverage(payload: Mapping[str, Any], segments: Sequence[Segm
         raise ValueError("ingest coverage provenance mismatch")
 
 
+def reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
 def validate_ingest_segment_evidence(
     digest: str,
     payload: Mapping[str, Any],
@@ -184,7 +193,7 @@ def validate_ingest_segment_evidence(
     from doc_lineage.schema.validation import validate_contract_record
 
     backend = payload.get("backend")
-    if backend not in {OFFLINE_BACKEND, DOCLING_BACKEND}:
+    if not isinstance(backend, str) or backend not in {OFFLINE_BACKEND, DOCLING_BACKEND}:
         raise ValueError("segments backend binding mismatch")
     expected = build_evidence_objects(segments, source_id=digest, backend=backend)
     expected_paths = {SEGMENTS_FILENAME}
@@ -196,7 +205,7 @@ def validate_ingest_segment_evidence(
         if path not in artifacts:
             raise ValueError("missing segment evidence reference")
         try:
-            persisted = json.loads(artifacts[path])
+            persisted = json.loads(artifacts[path], object_pairs_hook=reject_duplicate_json_keys)
         except json.JSONDecodeError as exc:
             raise ValueError("invalid segment evidence payload") from exc
         if not isinstance(persisted, dict):

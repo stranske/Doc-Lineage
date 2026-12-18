@@ -184,6 +184,10 @@ def test_partial_ingest_gap_classify_lookup_replay(tmp_path: Path) -> None:
     assert term_reload["left_evidence_pages"] == [2]
     assert term_reload["right_evidence_pages"] == [2]
 
+    apply_hash_consistent_malformation(relocated / "before", "shifted_locator")
+    with pytest.raises(ValueError, match="^segment/evidence provenance mismatch$"):
+        load_classified_section_comparison(cid, store=relocated / "store")
+
 
 def test_independent_classify_lookup_replay(
     classified_runs: tuple[Path, Path], tmp_path: Path

@@ -26,6 +26,7 @@ from doc_lineage.blackline import (
     load_section_comparison,
     load_section_ingest,
 )
+from doc_lineage.extract.variables import load_ingest
 from doc_lineage.identity import sha256_bytes
 from doc_lineage.ingest import Segment
 
@@ -284,6 +285,10 @@ def test_partial_ingest_gap_pair_sections_lookup_replay(tmp_path: Path) -> None:
     assert sorted(_evidence_locator_pages(relocated / "before")) == [0, 2]
     assert sorted(_evidence_locator_pages(relocated / "after")) == [0, 2]
 
+    apply_hash_consistent_malformation(relocated / "before", "shifted_locator")
+    with pytest.raises(ValueError, match="^segment/evidence provenance mismatch$"):
+        load_section_comparison(cid, store=relocated / "store")
+
 
 @pytest.mark.parametrize(
     "failure",
@@ -492,6 +497,33 @@ def test_hash_consistent_malformed_ingest_fails_load_section_ingest(
     apply_hash_consistent_malformation(shifted, malformation)
     with pytest.raises(ValueError, match=rf"^{MALFORMATION_DIAGNOSTICS[malformation]}$"):
         load_section_ingest(shifted)
+
+
+def test_section_ingest_rejects_non_string_backend(runs: tuple[Path, Path], tmp_path: Path) -> None:
+    left, right = runs
+    _rewrite_ingest_json(left, "segments.json", lambda payload: payload.update(backend=[]))
+    result = cli("pair-sections", left, right, "--store", tmp_path / "store", cwd=tmp_path)
+    assert result.returncode == 1
+    assert "segments backend binding mismatch" in result.stderr
+    assert "Traceback" not in result.stderr
+    with pytest.raises(ValueError, match="^segments backend binding mismatch$"):
+        load_section_ingest(left)
+
+
+def test_ingest_readers_reject_duplicate_evidence_locator(runs: tuple[Path, Path]) -> None:
+    left, _ = runs
+    evidence = next((left / "evidence").glob("*.json"))
+    content = evidence.read_bytes()
+    # Keep the valid locator last so a last-key-wins decoder sees intact evidence.
+    raw = b'{"locator": null,' + content[1:]
+    evidence.write_bytes(raw)
+    _sync_manifest_artifact(left, evidence.relative_to(left).as_posix(), raw)
+    source = next(left.glob("source-*.bin"))
+
+    with pytest.raises(ValueError, match="^duplicate JSON key: locator$"):
+        load_section_ingest(left)
+    with pytest.raises(ValueError, match="^duplicate JSON key: locator$"):
+        load_ingest(left, source)
 
 
 def _validate_ingest_evidence_without_locator_compare(

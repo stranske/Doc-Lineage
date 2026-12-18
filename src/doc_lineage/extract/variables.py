@@ -25,6 +25,7 @@ from doc_lineage.ingest import (
     SEGMENTS_SCHEMA_VERSION,
     Segment,
     build_evidence_objects,
+    reject_duplicate_json_keys,
     validate_ingest_coverage,
     validate_ingest_segment_evidence,
 )
@@ -47,17 +48,8 @@ def dump_json(payload: Any) -> bytes:
     return (json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n").encode()
 
 
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
 def _object(raw: bytes) -> dict[str, Any]:
-    obj = json.loads(raw, object_pairs_hook=_unique)
+    obj = json.loads(raw, object_pairs_hook=reject_duplicate_json_keys)
     if not isinstance(obj, dict):
         raise ValueError("expected a JSON object")
     return obj
