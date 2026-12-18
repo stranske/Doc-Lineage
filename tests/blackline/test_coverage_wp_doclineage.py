@@ -50,6 +50,24 @@ def _update_manifest(run_dir: Path, modifier: Callable[[dict[str, Any]], None]) 
     manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
 
 
+def _update_evidence(run_dir: Path, modifier: Callable[[dict[str, Any]], None]) -> None:
+    evidence_dir = run_dir / "evidence"
+    target = next(evidence_dir.glob("*.json"))
+    relative = target.relative_to(run_dir).as_posix()
+    payload = json.loads(target.read_bytes())
+    modifier(payload)
+    new_bytes = json.dumps(payload, indent=2).encode()
+    target.write_bytes(new_bytes)
+
+    def sync_manifest(m: dict[str, Any]) -> None:
+        for art in m.get("artifacts", []):
+            if art.get("path") == relative:
+                art["sha256"] = sha256_bytes(new_bytes)
+                art["bytes"] = len(new_bytes)
+
+    _update_manifest(run_dir, sync_manifest)
+
+
 def _update_segments(run_dir: Path, modifier: Callable[[dict[str, Any]], None]) -> None:
     segments_path = run_dir / "segments.json"
     payload = json.loads(segments_path.read_bytes())
@@ -292,6 +310,28 @@ def test_load_section_ingest_rejects_coverage_provenance_mismatch(valid_ingest: 
 
     _update_segments(valid_ingest, mod)
     with pytest.raises(ValueError, match=r"^ingest coverage provenance mismatch$"):
+        load_section_ingest(valid_ingest)
+
+
+def test_load_section_ingest_rejects_missing_segment_evidence(valid_ingest: Path) -> None:
+    manifest_path = valid_ingest / "artifact-manifest.json"
+    manifest = json.loads(manifest_path.read_bytes())
+    manifest["artifacts"] = [
+        entry
+        for entry in manifest["artifacts"]
+        if entry["path"] == "segments.json" or entry["path"].startswith("source-")
+    ]
+    manifest_path.write_bytes(json.dumps(manifest, indent=2).encode())
+    with pytest.raises(ValueError, match=r"^missing segment evidence reference$"):
+        load_section_ingest(valid_ingest)
+
+
+def test_load_section_ingest_rejects_shifted_evidence_locator(valid_ingest: Path) -> None:
+    def mod(payload: dict[str, Any]) -> None:
+        payload["locator"] = {"page": 99, "order": payload["locator"]["order"]}
+
+    _update_evidence(valid_ingest, mod)
+    with pytest.raises(ValueError, match=r"^segment/evidence provenance mismatch$"):
         load_section_ingest(valid_ingest)
 
 

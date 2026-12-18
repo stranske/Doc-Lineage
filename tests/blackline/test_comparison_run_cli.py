@@ -22,6 +22,7 @@ from doc_lineage.blackline import (
     create_section_comparison,
     lineage_edge_for,
     load_section_comparison,
+    load_section_ingest,
 )
 from doc_lineage.identity import sha256_bytes
 from doc_lineage.ingest import Segment
@@ -381,3 +382,13 @@ def test_hash_consistent_malformed_ingest_fails_lookup_after_valid_creation(
     assert MALFORMATION_DIAGNOSTICS[malformation] in result.stderr
     assert "Traceback" not in result.stderr
     assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
+
+
+def test_deliberate_break_shifted_locator_requires_evidence_compare(
+    runs: tuple[Path, Path],
+) -> None:
+    """Hash-consistent locator drift must fail before publication (see issue #263)."""
+    left, _ = runs
+    apply_hash_consistent_malformation(left, "shifted_locator")
+    with pytest.raises(ValueError, match=r"^segment/evidence provenance mismatch$"):
+        load_section_ingest(left)
