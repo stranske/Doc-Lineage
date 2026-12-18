@@ -23,6 +23,11 @@ from doc_lineage.blackline import (
 )
 from doc_lineage.compare.classify import load_class_catalog, load_tier_catalog
 from doc_lineage.identity import sha256_bytes
+from tests.blackline.test_comparison_run_cli import (
+    MALFORMATION_DIAGNOSTICS,
+    HashConsistentMalformation,
+    apply_hash_consistent_malformation,
+)
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -67,6 +72,32 @@ def make_classified_runs(root: Path) -> tuple[Path, Path]:
     return root / "before", root / "after"
 
 
+def make_partial_gap_classified_runs(root: Path) -> tuple[Path, Path]:
+    """Persisted ingests with partial coverage and a genuine unreadable page gap."""
+    root.mkdir(parents=True, exist_ok=True)
+    for name, fee in [("before", "two"), ("after", "three")]:
+        source = root / f"{name}.pdf"
+        pdf = canvas.Canvas(str(source), invariant=1)
+        pdf.drawString(72, 720, "1. FEES")
+        pdf.drawString(72, 700, f"The management fee is {fee} percent.")
+        pdf.showPage()
+        pdf.showPage()  # page 2: no text layer → unreadable gap when OCR is off
+        pdf.drawString(72, 720, "2. TERM")
+        pdf.drawString(72, 700, "The term is five years.")
+        pdf.showPage()
+        pdf.save()
+        result = cli(
+            "ingest", source, "--output", root / name, "--no-docling", "--no-ocr", cwd=root
+        )
+        assert result.returncode == 0, result.stderr
+        segments = json.loads((root / name / "segments.json").read_bytes())
+        assert segments["coverage"]["status"] == "partial"
+        assert segments["unreadable_pages"] == [2]
+        assert [row["page"] for row in segments["segments"]] == [1, 3]
+        source.unlink()
+    return root / "before", root / "after"
+
+
 def make_duplicate_runs(root: Path) -> tuple[Path, Path]:
     """Pairing-only duplicate-ID control fixture (same as comparison CLI regression)."""
     root.mkdir(parents=True, exist_ok=True)
@@ -103,6 +134,48 @@ def _unresolved_for(record: dict[str, Any], section_id: str) -> list[dict[str, A
 @pytest.fixture
 def classified_runs(tmp_path: Path) -> tuple[Path, Path]:
     return make_classified_runs(tmp_path)
+
+
+def test_partial_ingest_gap_classify_lookup_replay(tmp_path: Path) -> None:
+    left, right = make_partial_gap_classified_runs(tmp_path)
+    left_segments = json.loads((left / "segments.json").read_bytes())["segments"]
+    right_segments = json.loads((right / "segments.json").read_bytes())["segments"]
+    store = tmp_path / "store"
+    result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    cid = result.stdout.strip()
+    artifact = store / f"{cid}.json"
+    raw = artifact.read_bytes()
+    record = json.loads(raw)
+
+    fees = _row_by_section(record, "1")
+    assert fees["left_segment_ids"] == [left_segments[0]["segment_id"]]
+    assert fees["right_segment_ids"] == [right_segments[0]["segment_id"]]
+    assert fees["left_evidence_pages"] == [0]
+    assert fees["right_evidence_pages"] == [0]
+
+    term = _row_by_section(record, "2")
+    assert term["left_segment_ids"] == [left_segments[1]["segment_id"]]
+    assert term["right_segment_ids"] == [right_segments[1]["segment_id"]]
+    assert term["left_evidence_pages"] == [2]
+    assert term["right_evidence_pages"] == [2]
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    replay = cli("lookup-classified-sections", cid, "--store", store, cwd=elsewhere)
+    assert replay.returncode == 0, replay.stderr
+    assert json.loads(replay.stdout) == record
+    assert artifact.read_bytes() == raw, "LOOKUP_MUST_NOT_REWRITE"
+
+    relocated = tmp_path / "moved"
+    relocated.mkdir()
+    for directory in [left, right, store]:
+        shutil.move(str(directory), relocated / directory.name)
+    reloaded = load_classified_section_comparison(cid, store=relocated / "store")
+    assert reloaded == record
+    fees_reload = _row_by_section(reloaded, "1")
+    assert fees_reload["left_evidence_pages"] == [0]
+    assert fees_reload["right_evidence_pages"] == [0]
 
 
 def test_independent_classify_lookup_replay(
@@ -310,6 +383,42 @@ def test_lookup_rejects_unresolved_tamper_with_recomputed_checksum(tmp_path: Pat
     assert result.returncode == 1, result.stdout
     assert result.stdout == ""
     assert "comparison unresolved pairing tamper" in result.stderr
+    assert "Traceback" not in result.stderr
+    assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
+
+
+@pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))
+def test_hash_consistent_malformed_ingest_fails_classified_creation_without_publication(
+    classified_runs: tuple[Path, Path],
+    tmp_path: Path,
+    malformation: HashConsistentMalformation,
+) -> None:
+    left, right = classified_runs
+    apply_hash_consistent_malformation(left, malformation)
+    store = tmp_path / "never-published"
+    result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert MALFORMATION_DIAGNOSTICS[malformation] in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not store.exists(), "INVALID_INPUT_MUST_NOT_PUBLISH"
+
+
+@pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))
+def test_hash_consistent_malformed_ingest_fails_classified_lookup_after_valid_creation(
+    classified_runs: tuple[Path, Path],
+    tmp_path: Path,
+    malformation: HashConsistentMalformation,
+) -> None:
+    left, right = classified_runs
+    store = tmp_path / "store"
+    cid = create_classified_section_comparison(left, right, store=store)
+    apply_hash_consistent_malformation(left, malformation)
+    snapshot = {p.name: p.read_bytes() for p in store.iterdir()}
+    result = cli("lookup-classified-sections", cid, "--store", store, cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert MALFORMATION_DIAGNOSTICS[malformation] in result.stderr
     assert "Traceback" not in result.stderr
     assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
 
