@@ -10,7 +10,7 @@ import json
 import re
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, cast
+from typing import Any
 
 from jsonschema import Draft202012Validator, ValidationError
 from referencing import Registry, Resource
@@ -25,6 +25,9 @@ from doc_lineage.ingest import (
     SEGMENTS_SCHEMA_VERSION,
     Segment,
     build_evidence_objects,
+    reject_duplicate_json_keys,
+    validate_ingest_coverage,
+    validate_ingest_segment_evidence,
 )
 from doc_lineage.schema.validation import load_contract_schema, validate_contract_record
 
@@ -45,17 +48,8 @@ def dump_json(payload: Any) -> bytes:
     return (json.dumps(payload, indent=2, sort_keys=True, allow_nan=False) + "\n").encode()
 
 
-def _unique(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
-    result: dict[str, Any] = {}
-    for key, value in pairs:
-        if key in result:
-            raise ValueError(f"duplicate JSON key: {key}")
-        result[key] = value
-    return result
-
-
 def _object(raw: bytes) -> dict[str, Any]:
-    obj = json.loads(raw, object_pairs_hook=_unique)
+    obj = json.loads(raw, object_pairs_hook=reject_duplicate_json_keys)
     if not isinstance(obj, dict):
         raise ValueError("expected a JSON object")
     return obj
@@ -170,47 +164,22 @@ def load_ingest(ingest_dir: Path, source: Path) -> VerifiedIngest:
     # Earlier main ingests predate retained snapshots; validate one when present.
     if original_path in artifacts:
         expected_paths.add(original_path)
+    validate_ingest_segment_evidence(
+        digest,
+        payload,
+        segments,
+        artifacts,
+        retained_original=original_path if original_path in artifacts else None,
+    )
     for evidence in expected:
-        path = f"evidence/{evidence['evidence_id']}.json"
-        expected_paths.add(path)
-        if path not in artifacts:
-            raise ValueError("missing segment evidence reference")
-        persisted = _object(artifacts[path])
-        validate("evidence-object-v1", persisted)
-        if persisted != evidence:
-            raise ValueError("segment/evidence provenance mismatch")
-    if set(artifacts) != expected_paths:
-        raise ValueError("unexpected or unreferenced ingest evidence artifact")
+        expected_paths.add(f"evidence/{evidence['evidence_id']}.json")
     if {
         p.relative_to(root).as_posix() for p in (root / "evidence").glob("*.json")
     } != expected_paths - {SEGMENTS_FILENAME, original_path}:
         raise ValueError("unlisted evidence object in ingest run")
     artifacts["input-manifest.json"] = manifest_raw
-    coverage = payload.get("coverage")
-    if not isinstance(coverage, dict):
-        raise ValueError("missing ingest coverage")
-    counts = [
-        coverage.get(key)
-        for key in ("pages_total", "pages_with_text_layer", "pages_recognized", "pages_unreadable")
-    ]
-    if any(type(count) is not int or count < 0 for count in counts):
-        raise ValueError("invalid ingest coverage counts")
-    integer_counts = cast(list[int], counts)
-    unreadable = payload.get("unreadable_pages")
-    if (
-        coverage["pages_total"] < max(s.page for s in segments)
-        or coverage["pages_total"] != sum(integer_counts[1:])
-        or not isinstance(unreadable, list)
-        or any(
-            type(page) is not int or not 1 <= page <= coverage["pages_total"] for page in unreadable
-        )
-        or len(set(unreadable)) != len(unreadable)
-        or len(unreadable) != coverage["pages_unreadable"]
-        or set(unreadable) & {s.page for s in segments}
-        or coverage.get("status") != ("partial" if unreadable else "complete")
-        or len({s.page for s in segments}) + len(unreadable) != coverage["pages_total"]
-    ):
-        raise ValueError("ingest coverage provenance mismatch")
+    validate_ingest_coverage(payload, segments)
+    coverage = payload["coverage"]
     complete = coverage.get("status") == "complete" and payload.get("unreadable_pages") == []
     return VerifiedIngest(digest, raw, name, segments, expected, artifacts, manifest, complete)
 

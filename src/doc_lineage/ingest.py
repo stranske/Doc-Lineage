@@ -21,7 +21,7 @@ from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, cast
 
 if TYPE_CHECKING:
     from doc_lineage.extract.variables import VerifiedIngest
@@ -139,6 +139,85 @@ def build_evidence_objects(
         )
         for segment in segments
     )
+
+
+def validate_ingest_coverage(payload: Mapping[str, Any], segments: Sequence[Segment]) -> None:
+    """Reject segments payloads whose coverage block disagrees with page facts."""
+    coverage = payload.get("coverage")
+    if not isinstance(coverage, dict):
+        raise ValueError("missing ingest coverage")
+    counts = [
+        coverage.get(key)
+        for key in ("pages_total", "pages_with_text_layer", "pages_recognized", "pages_unreadable")
+    ]
+    if any(type(count) is not int or count < 0 for count in counts):
+        raise ValueError("invalid ingest coverage counts")
+    integer_counts = cast(list[int], counts)
+    unreadable = payload.get("unreadable_pages")
+    if (
+        coverage["pages_total"] < max(s.page for s in segments)
+        or coverage["pages_total"] != sum(integer_counts[1:])
+        or not isinstance(unreadable, list)
+        or any(
+            type(page) is not int or not 1 <= page <= coverage["pages_total"] for page in unreadable
+        )
+        or len(set(unreadable)) != len(unreadable)
+        or len(unreadable) != coverage["pages_unreadable"]
+        or set(unreadable) & {s.page for s in segments}
+        or coverage.get("status") != ("partial" if unreadable else "complete")
+        or len({s.page for s in segments}) + len(unreadable) != coverage["pages_total"]
+    ):
+        raise ValueError("ingest coverage provenance mismatch")
+
+
+def reject_duplicate_json_keys(pairs: list[tuple[str, Any]]) -> dict[str, Any]:
+    result: dict[str, Any] = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError(f"duplicate JSON key: {key}")
+        result[key] = value
+    return result
+
+
+def validate_ingest_segment_evidence(
+    digest: str,
+    payload: Mapping[str, Any],
+    segments: Sequence[Segment],
+    artifacts: Mapping[str, bytes],
+    *,
+    retained_original: str | None = None,
+) -> None:
+    """Reject manifest-listed bytes that omit or disagree with segment evidence."""
+    from jsonschema import ValidationError
+
+    from doc_lineage.schema.validation import validate_contract_record
+
+    backend = payload.get("backend")
+    if not isinstance(backend, str) or backend not in {OFFLINE_BACKEND, DOCLING_BACKEND}:
+        raise ValueError("segments backend binding mismatch")
+    expected = build_evidence_objects(segments, source_id=digest, backend=backend)
+    expected_paths = {SEGMENTS_FILENAME}
+    if retained_original is not None and retained_original in artifacts:
+        expected_paths.add(retained_original)
+    for evidence in expected:
+        path = f"evidence/{evidence['evidence_id']}.json"
+        expected_paths.add(path)
+        if path not in artifacts:
+            raise ValueError("missing segment evidence reference")
+        try:
+            persisted = json.loads(artifacts[path], object_pairs_hook=reject_duplicate_json_keys)
+        except json.JSONDecodeError as exc:
+            raise ValueError("invalid segment evidence payload") from exc
+        if not isinstance(persisted, dict):
+            raise ValueError("invalid segment evidence payload")
+        try:
+            validate_contract_record("evidence-object-v1", persisted)
+        except ValidationError as exc:
+            raise ValueError(f"invalid evidence-object-v1: {exc.message}") from exc
+        if persisted != evidence or type(persisted["locator"]["order"]) is not int:
+            raise ValueError("segment/evidence provenance mismatch")
+    if set(artifacts) != expected_paths:
+        raise ValueError("unexpected or unreferenced ingest evidence artifact")
 
 
 def build_manifest(
