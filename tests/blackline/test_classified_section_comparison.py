@@ -174,8 +174,15 @@ def test_partial_ingest_gap_classify_lookup_replay(tmp_path: Path) -> None:
     reloaded = load_classified_section_comparison(cid, store=relocated / "store")
     assert reloaded == record
     fees_reload = _row_by_section(reloaded, "1")
+    assert fees_reload["left_segment_ids"] == [left_segments[0]["segment_id"]]
+    assert fees_reload["right_segment_ids"] == [right_segments[0]["segment_id"]]
     assert fees_reload["left_evidence_pages"] == [0]
     assert fees_reload["right_evidence_pages"] == [0]
+    term_reload = _row_by_section(reloaded, "2")
+    assert term_reload["left_segment_ids"] == [left_segments[1]["segment_id"]]
+    assert term_reload["right_segment_ids"] == [right_segments[1]["segment_id"]]
+    assert term_reload["left_evidence_pages"] == [2]
+    assert term_reload["right_evidence_pages"] == [2]
 
 
 def test_independent_classify_lookup_replay(
@@ -385,6 +392,22 @@ def test_lookup_rejects_unresolved_tamper_with_recomputed_checksum(tmp_path: Pat
     assert "comparison unresolved pairing tamper" in result.stderr
     assert "Traceback" not in result.stderr
     assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
+
+
+@pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))
+def test_hash_consistent_malformed_partial_ingest_fails_classified_creation_without_publication(
+    tmp_path: Path,
+    malformation: HashConsistentMalformation,
+) -> None:
+    left, right = make_partial_gap_classified_runs(tmp_path)
+    apply_hash_consistent_malformation(left, malformation)
+    store = tmp_path / "never-published"
+    result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert MALFORMATION_DIAGNOSTICS[malformation] in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not store.exists(), "INVALID_INPUT_MUST_NOT_PUBLISH"
 
 
 @pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))

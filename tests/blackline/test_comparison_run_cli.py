@@ -429,6 +429,22 @@ def test_options_and_order_bind_new_comparison_identity(
 
 
 @pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))
+def test_hash_consistent_malformed_partial_ingest_fails_creation_without_publication(
+    tmp_path: Path,
+    malformation: HashConsistentMalformation,
+) -> None:
+    left, right = make_partial_gap_runs(tmp_path)
+    apply_hash_consistent_malformation(left, malformation)
+    store = tmp_path / "never-published"
+    result = cli("pair-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 1
+    assert result.stdout == ""
+    assert MALFORMATION_DIAGNOSTICS[malformation] in result.stderr
+    assert "Traceback" not in result.stderr
+    assert not store.exists(), "INVALID_INPUT_MUST_NOT_PUBLISH"
+
+
+@pytest.mark.parametrize("malformation", list(MALFORMATION_DIAGNOSTICS))
 def test_hash_consistent_malformed_ingest_fails_creation_without_publication(
     runs: tuple[Path, Path],
     tmp_path: Path,
