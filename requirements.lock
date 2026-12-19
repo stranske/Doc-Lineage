@@ -26,15 +26,15 @@ colorama==0.4.6 ; sys_platform == 'win32'
     #   tqdm
 coverage==7.18.0
     # via pytest-cov
-edgartools==6.5.0
+edgartools==6.7.0
     # via doc-lineage (pyproject.toml)
-filelock==4.3.2
+filelock==4.7.0
     # via httpxthrottlecache
 h11==0.16.0 ; sys_platform != 'emscripten'
     # via httpcore2
-httpcore2==2.17.0 ; sys_platform != 'emscripten'
+httpcore2==2.18.1 ; sys_platform != 'emscripten'
     # via httpx2
-httpx2==2.17.0
+httpx2==2.18.1
     # via
     #   edgartools
     #   httpxthrottlecache
@@ -44,7 +44,7 @@ httpxthrottlecache==0.7.0
     # via edgartools
 humanize==4.17.0
     # via edgartools
-idna==3.20
+idna==3.22
     # via
     #   anyio
     #   httpx2
@@ -63,7 +63,7 @@ lxml==6.2.1
     #   edgartools
     #   python-docx
     #   python-pptx
-markdown-it-py==4.3.0
+markdown-it-py==4.4.0
     # via rich
 markupsafe==3.0.4
     # via jinja2
@@ -80,8 +80,6 @@ numpy==2.5.5
     # via
     #   pandas
     #   rank-bm25
-orjson==3.13.0
-    # via edgartools
 packaging==26.4
     # via
     #   black
@@ -99,7 +97,7 @@ pillow==12.3.0
     #   pytesseract
     #   python-pptx
     #   reportlab
-platformdirs==4.14.9
+platformdirs==4.16.0
     # via
     #   black
     #   python-redlines
@@ -141,15 +139,15 @@ python-pptx==1.0.2
     # via doc-lineage (pyproject.toml)
 python-redlines==0.3.0
     # via doc-lineage (pyproject.toml)
-python-redlines-docxodus==3.0.0
+python-redlines-docxodus==3.1.1
     # via python-redlines
 pytokens==0.4.1
     # via black
-pyyaml==6.0.4
+pyyaml==6.0.5
     # via doc-lineage (pyproject.toml)
 rank-bm25==0.2.2
     # via edgartools
-rapidfuzz==3.14.7
+rapidfuzz==4.0.1
     # via edgartools
 referencing==0.37.0
     # via
@@ -174,7 +172,7 @@ tabulate==0.10.0
     # via edgartools
 tenacity==9.2.1
     # via stamina
-tqdm==4.70.1
+tqdm==4.70.2
     # via edgartools
 truststore==0.10.5
     # via
@@ -185,7 +183,6 @@ types-jsonschema==4.26.0.20261006
     # via doc-lineage (pyproject.toml)
 typing-extensions==4.16.0
     # via
-    #   anyio
     #   mypy
     #   pydantic
     #   pydantic-core
@@ -198,5 +195,5 @@ tzdata==2026.6
     # via
     #   pandas
     #   python-dateutil
-xlsxwriter==3.3.5
+xlsxwriter==3.3.7
     # via python-pptx
