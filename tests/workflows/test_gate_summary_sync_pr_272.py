@@ -40,12 +40,16 @@ def interop_self_check_result():
         text=True,
         check=False,
     )
-    assert result.returncode == 0, f"interop_self_check.py failed:\n{result.stdout}\n{result.stderr}"
+    assert (
+        result.returncode == 0
+    ), f"interop_self_check.py failed:\n{result.stdout}\n{result.stderr}"
     assert "level: 2" in result.stdout, "Expected interop level 2 in output"
     return result
 
 
-def test_gate_summary_job_succeeds_when_interop_self_check_passes(interop_self_check_result) -> None:
+def test_gate_summary_job_succeeds_when_interop_self_check_passes(
+    interop_self_check_result,
+) -> None:
     """Sync PR #272 interop validation must pass to keep Gate summary green."""
     # interop_self_check_result is validated by the fixture
 
