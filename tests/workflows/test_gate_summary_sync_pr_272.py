@@ -1,12 +1,23 @@
-"""Gate `summary` job regression tests for sync PR #272 failure mode.
+"""Gate `summary` job regression tests for sync PR #272.
 
-Sync PR #272 was a delivery PR on a stable sync branch that failed in the summary job.
-These tests verify the gate_summary.py logic that handles delivery-sealed PRs.
+Run 51152576022 (attempt 2, job 157987675615) failed `summary` at "Enforce Gate success"
+with "Gate reported failure: Python CI result: failure." The generated delivery seal job
+passed and the PR body carried a sealed record for head 353082d. The failing input was
+`python ci / python 3.13` (one failed test), not the delivery seal.
+
+The workflow-path tests below run the same commands as the "Summarize results" step in
+`.github/workflows/pr-00-gate.yml` (`gate_apply_resolved_pr_event.py`, then
+`gate_summary.py`) with a #272-shaped event payload, and read the step outputs from
+GITHUB_OUTPUT.
 """
 
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import pytest
@@ -32,6 +43,11 @@ SummaryContext = gate_summary.SummaryContext
 summarize = gate_summary.summarize
 
 
+_SCRIPTS_DIR = REPO_ROOT / ".github" / "scripts"
+_REPO = "stranske/Doc-Lineage"
+_PR_272_HEAD = "353082d34c9e7b1930aeb012237520ef6c8260ad"
+
+
 @pytest.fixture
 def gate_artifacts_root(tmp_path: Path) -> Path:
     root = tmp_path / "gate_artifacts"
@@ -39,12 +55,155 @@ def gate_artifacts_root(tmp_path: Path) -> Path:
     return root
 
 
-def test_gate_summary_delivery_seal_failure_when_seal_invalid(gate_artifacts_root: Path) -> None:
-    """Regression test: summary job fails when delivery_seal_required=True and seal is invalid.
+def _pr_272_snapshot(*, sealed_head_sha: str = _PR_272_HEAD) -> dict:
+    """Return the fields of the #272 PR snapshot that the summary step reads."""
+    lease_expires_at = (datetime.now(UTC) + timedelta(days=3)).isoformat().replace("+00:00", "Z")
+    record = {
+        "schema": "sync-pr-delivery-record/v1",
+        "repository": _REPO,
+        "delivery_state": "sealed",
+        "sealed_head_sha": sealed_head_sha,
+        "head_observed_sha": _PR_272_HEAD,
+        "lease_expires_at": lease_expires_at,
+        "terminal_disposition": "",
+    }
+    return {
+        "number": 272,
+        "body": "## Sync Summary\n\n<!-- sync-pr-delivery-record:v1 " + json.dumps(record) + " -->",
+        "head": {
+            "ref": "sync/workflows-delivery",
+            "sha": _PR_272_HEAD,
+            "repo": {"full_name": _REPO},
+        },
+        "base": {"ref": "main", "repo": {"full_name": _REPO}},
+    }
 
-    This reproduces the failure mode from sync PR #272 where a delivery PR on a stable
-    sync branch had an invalid or missing delivery seal, causing the summary to fail.
+
+def _run_summarize_step(
+    tmp_path: Path,
+    artifacts_root: Path,
+    *,
+    snapshot: dict,
+    python_result: str,
+    delivery_seal_result: str = "success",
+) -> dict[str, str]:
+    """Run the pr-00-gate.yml "Summarize results" commands and return GITHUB_OUTPUT."""
+    event_path = tmp_path / "event.json"
+    # The webhook copy lacks the record; only the resolve step brings it in, as on #272.
+    original = dict(snapshot, body="")
+    event_path.write_text(json.dumps({"pull_request": original}), encoding="utf-8")
+    output_path = tmp_path / "github_output"
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("GITHUB_", "GATE_", "DELIVERY_", "PYTHON_", "DOC"))
+    }
+    env.update(
+        {
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_OUTPUT": str(output_path),
+            "GITHUB_STEP_SUMMARY": str(tmp_path / "step_summary.md"),
+            "GATE_PR_JSON": json.dumps(snapshot),
+            "GATE_ARTIFACTS_ROOT": str(artifacts_root),
+            "DOC_ONLY": "false",
+            "RUN_CORE": "true",
+            "REASON": "",
+            "PYTHON_RESULT": python_result,
+            "DOCS_GUARD_RESULT": "success",
+            "PYTHON_REQUIRED": "true",
+            "DOCKER_RESULT": "skipped",
+            "TEST_QUALITY_RESULT": "success",
+            "DELIVERY_SEAL_RESULT": delivery_seal_result,
+            "DOCKER_CHANGED": "false",
+            "COVERAGE_ENABLED": "true",
+        }
+    )
+    for script in ("gate_apply_resolved_pr_event.py", "gate_summary.py"):
+        completed = subprocess.run(
+            [sys.executable, str(_SCRIPTS_DIR / script)],
+            cwd=REPO_ROOT,
+            env=env,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert completed.returncode == 0, f"{script} failed: {completed.stderr}"
+    outputs: dict[str, str] = {}
+    for line in output_path.read_text(encoding="utf-8").splitlines():
+        key, _, value = line.partition("=")
+        outputs[key] = value
+    return outputs
+
+
+@pytest.mark.parametrize(
+    ("sealed_head_sha", "delivery_seal_result", "reason"),
+    [
+        ("0" * 40, "success", "sealed head does not match the PR head"),
+        (_PR_272_HEAD, "failure", "generated delivery seal job failed"),
+    ],
+    ids=["body_seal_mismatch", "seal_job_failed"],
+)
+def test_gate_summary_delivery_seal_failure_when_seal_invalid(
+    tmp_path: Path,
+    gate_artifacts_root: Path,
+    sealed_head_sha: str,
+    delivery_seal_result: str,
+    reason: str,
+) -> None:
+    """The workflow step holds a stable delivery whose seal is invalid, naming the cause.
+
+    A failed seal job must not be explained by a valid body record's "exact head sealed".
     """
+    outputs = _run_summarize_step(
+        tmp_path,
+        gate_artifacts_root,
+        snapshot=_pr_272_snapshot(sealed_head_sha=sealed_head_sha),
+        python_result="success",
+        delivery_seal_result=delivery_seal_result,
+    )
+
+    assert outputs["state"] == "failure"
+    assert outputs["description"] == f"Generated delivery is not sealed: {reason}."
+
+
+def test_gate_summary_workflow_path_sealed_pr_272_passes_when_python_ci_passes(
+    tmp_path: Path, gate_artifacts_root: Path
+) -> None:
+    """The #272 sealed record is accepted; a green Python CI gives a green summary."""
+    outputs = _run_summarize_step(
+        tmp_path,
+        gate_artifacts_root,
+        snapshot=_pr_272_snapshot(),
+        python_result="success",
+    )
+
+    assert outputs["state"] == "success"
+    assert outputs["description"] == "All Gate checks succeeded."
+
+
+def test_gate_summary_workflow_path_reproduces_pr_272_failure(
+    tmp_path: Path, gate_artifacts_root: Path
+) -> None:
+    """Reproduce run 51152576022 attempt 2: sealed delivery, Python CI failed.
+
+    The job log printed "Gate reported failure:  Python CI result: failure." The summary
+    must report that failure and must not attribute it to the delivery seal.
+    """
+    outputs = _run_summarize_step(
+        tmp_path,
+        gate_artifacts_root,
+        snapshot=_pr_272_snapshot(),
+        python_result="failure",
+    )
+
+    assert outputs["state"] == "failure"
+    assert outputs["description"] == "Python CI result: failure."
+
+
+def test_gate_summary_delivery_seal_failure_from_synthetic_context(
+    gate_artifacts_root: Path,
+) -> None:
+    """summarize() renders the delivery hold for an invalid seal."""
     context = SummaryContext(
         doc_only=False,
         run_core=True,
