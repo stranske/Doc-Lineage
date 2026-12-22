@@ -30,8 +30,9 @@ SummaryContext = gate_summary.SummaryContext
 summarize = gate_summary.summarize
 
 
-def test_gate_summary_job_succeeds_when_interop_self_check_passes() -> None:
-    """Sync PR #272 interop validation must pass to keep Gate summary green."""
+@pytest.fixture(scope="module")
+def interop_self_check_result():
+    """Module-scoped fixture: run interop self-check once and validate it passes."""
     result = subprocess.run(
         [sys.executable, str(_INTEROP_SELF_CHECK), "--producer", str(_PRODUCER_JSON)],
         cwd=REPO_ROOT,
@@ -41,21 +42,19 @@ def test_gate_summary_job_succeeds_when_interop_self_check_passes() -> None:
     )
     assert result.returncode == 0, f"interop_self_check.py failed:\n{result.stdout}\n{result.stderr}"
     assert "level: 2" in result.stdout, "Expected interop level 2 in output"
+    return result
 
 
-def test_gate_summary_job_succeeds_with_interop_validation(gate_artifacts_root: Path) -> None:
+def test_gate_summary_job_succeeds_when_interop_self_check_passes(interop_self_check_result) -> None:
+    """Sync PR #272 interop validation must pass to keep Gate summary green."""
+    # interop_self_check_result is validated by the fixture
+
+
+def test_gate_summary_job_succeeds_with_interop_validation(
+    gate_artifacts_root: Path, interop_self_check_result
+) -> None:
     """Gate summary succeeds when interop self-check passes (sync PR #272)."""
-    import tempfile
-
-    # Run interop self-check to verify it passes
-    interop_result = subprocess.run(
-        [sys.executable, str(_INTEROP_SELF_CHECK), "--producer", str(_PRODUCER_JSON)],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    assert interop_result.returncode == 0, f"interop_self_check.py failed:\n{interop_result.stdout}\n{interop_result.stderr}"
+    # interop_self_check_result is validated by the fixture
 
     # Gate summary should succeed when all checks pass
     context = SummaryContext(
