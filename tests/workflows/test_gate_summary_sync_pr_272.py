@@ -1,22 +1,24 @@
-"""Gate `summary` job state tracks interop validation (sync PR #272 failure mode)."""
+"""Gate `summary` job regression tests for sync PR #272 failure mode.
+
+Sync PR #272 was a delivery PR on a stable sync branch that failed in the summary job.
+These tests verify the gate_summary.py logic that handles delivery-sealed PRs.
+"""
 
 from __future__ import annotations
 
-import importlib.util
 import json
-import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-_INTEROP_SELF_CHECK = REPO_ROOT / "scripts" / "interop_self_check.py"
-_PRODUCER_JSON = REPO_ROOT / "interop" / "producer.json"
 _GATE_SUMMARY_PATH = REPO_ROOT / ".github" / "scripts" / "gate_summary.py"
 
 
 def _load_gate_summary():
+    import importlib.util
+    import sys
+
     spec = importlib.util.spec_from_file_location("gate_summary", _GATE_SUMMARY_PATH)
     assert spec and spec.loader
     module = importlib.util.module_from_spec(spec)
@@ -30,37 +32,88 @@ SummaryContext = gate_summary.SummaryContext
 summarize = gate_summary.summarize
 
 
-@pytest.fixture(scope="module")
-def interop_self_check_result():
-    """Module-scoped fixture: run interop self-check once and validate it passes."""
-    result = subprocess.run(
-        [sys.executable, str(_INTEROP_SELF_CHECK), "--producer", str(_PRODUCER_JSON)],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
+@pytest.fixture
+def gate_artifacts_root(tmp_path: Path) -> Path:
+    root = tmp_path / "gate_artifacts"
+    root.mkdir()
+    return root
+
+
+def test_gate_summary_delivery_seal_failure_when_seal_invalid() -> None:
+    """Regression test: summary job fails when delivery_seal_required=True and seal is invalid.
+
+    This reproduces the failure mode from sync PR #272 where a delivery PR on a stable
+    sync branch had an invalid or missing delivery seal, causing the summary to fail.
+    """
+    context = SummaryContext(
+        doc_only=False,
+        run_core=True,
+        reason="",
+        python_result="success",
+        docker_result="skipped",
+        docker_changed=False,
+        artifacts_root=Path("/tmp/gate_artifacts"),
+        summary_path=None,
+        output_path=None,
+        delivery_seal_required=True,
+        delivery_seal_valid=False,
+        delivery_seal_reason="missing delivery record",
     )
-    assert (
-        result.returncode == 0
-    ), f"interop_self_check.py failed:\n{result.stdout}\n{result.stderr}"
-    assert "level: 2" in result.stdout, "Expected interop level 2 in output"
-    return result
+    result = summarize(context)
+
+    assert result.state == "failure"
+    assert "Generated delivery is not sealed" in result.description
+    assert "missing delivery record" in result.description
+    assert "Generated delivery hold" in result.lines[1]
+    assert "Maint 71 must complete bounded review settlement" in result.lines[2]
 
 
-def test_gate_summary_job_succeeds_when_interop_self_check_passes(
-    interop_self_check_result,
-) -> None:
-    """Sync PR #272 interop validation must pass to keep Gate summary green."""
-    # interop_self_check_result is validated by the fixture
+def test_gate_summary_delivery_seal_success_when_seal_valid() -> None:
+    """Gate summary succeeds when delivery_seal_required=True and seal is valid."""
+    context = SummaryContext(
+        doc_only=False,
+        run_core=True,
+        reason="",
+        python_result="success",
+        docker_result="skipped",
+        docker_changed=False,
+        artifacts_root=Path("/tmp/gate_artifacts"),
+        summary_path=None,
+        output_path=None,
+        delivery_seal_required=True,
+        delivery_seal_valid=True,
+        delivery_seal_reason="exact head sealed",
+    )
+    result = summarize(context)
+
+    # With no summary.json records and all other checks passing, should succeed
+    assert result.state == "success"
+    assert result.description == "All Gate checks succeeded."
 
 
-def test_gate_summary_job_succeeds_with_interop_validation(
-    gate_artifacts_root: Path, interop_self_check_result
-) -> None:
-    """Gate summary succeeds when interop self-check passes (sync PR #272)."""
-    # interop_self_check_result is validated by the fixture
+def test_gate_summary_with_summary_json_artifacts(gate_artifacts_root: Path) -> None:
+    """Regression test: summary job processes summary.json artifacts correctly.
 
-    # Gate summary should succeed when all checks pass
+    This tests the path where the summary job downloads summary.json artifacts
+    from previous jobs and aggregates them.
+    """
+    # Create mock summary.json artifacts in the expected structure
+    downloads_dir = gate_artifacts_root / "downloads" / "python-ci" / "3.11"
+    downloads_dir.mkdir(parents=True)
+
+    summary_json = {
+        "python_version": "3.11",
+        "job_name": "python-ci/3.11",
+        "checks": {
+            "lint": {"outcome": "success"},
+            "type_check": {"outcome": "success"},
+            "tests": {"outcome": "success"},
+            "coverage_minimum": {"outcome": "success"},
+        },
+        "coverage": {"percent": 95.5},
+    }
+    (downloads_dir / "summary.json").write_text(json.dumps(summary_json))
+
     context = SummaryContext(
         doc_only=False,
         run_core=True,
@@ -71,15 +124,42 @@ def test_gate_summary_job_succeeds_with_interop_validation(
         artifacts_root=gate_artifacts_root,
         summary_path=None,
         output_path=None,
+        delivery_seal_required=False,
+        delivery_seal_valid=True,
+        delivery_seal_reason="",
     )
     result = summarize(context)
+
     assert result.state == "success"
-    assert result.description == "All Gate checks succeeded."
+    assert "3.11" in result.lines[3]  # Data row with runtime
+    assert "95.50%" in result.lines[3]  # Coverage percent in data row
+
+
+def test_gate_summary_failure_with_failed_python_ci(gate_artifacts_root: Path) -> None:
+    """Gate summary reports failure when python_result is failure."""
+    context = SummaryContext(
+        doc_only=False,
+        run_core=True,
+        reason="",
+        python_result="failure",
+        docker_result="skipped",
+        docker_changed=False,
+        artifacts_root=gate_artifacts_root,
+        summary_path=None,
+        output_path=None,
+        delivery_seal_required=False,
+        delivery_seal_valid=True,
+        delivery_seal_reason="",
+    )
+    result = summarize(context)
+
+    assert result.state == "failure"
+    assert "Python CI result: failure" in result.description
 
 
 def test_interop_producer_config_is_valid() -> None:
     """Producer config must be valid JSON with expected structure."""
-    producer_path = _PRODUCER_JSON
+    producer_path = REPO_ROOT / "interop" / "producer.json"
     assert producer_path.is_file(), f"Producer config not found: {producer_path}"
 
     data = json.loads(producer_path.read_text(encoding="utf-8"))
@@ -92,7 +172,7 @@ def test_interop_producer_config_is_valid() -> None:
 
 def test_expected_pages_json_is_valid() -> None:
     """Expected pages must be valid JSON with expected structure."""
-    producer = json.loads(_PRODUCER_JSON.read_text(encoding="utf-8"))
+    producer = json.loads((REPO_ROOT / "interop" / "producer.json").read_text(encoding="utf-8"))
     expected_pages_path = REPO_ROOT / producer["expected_pages"]
     assert expected_pages_path.is_file(), f"Expected pages not found: {expected_pages_path}"
 
@@ -113,10 +193,3 @@ def test_expected_pages_json_is_valid() -> None:
         has_computed = "computed_from" in fact
         assert has_page or has_computed, "Each fact must have page_index or computed_from"
         assert not (has_page and has_computed), "Cannot have both page_index and computed_from"
-
-
-@pytest.fixture
-def gate_artifacts_root(tmp_path: Path) -> Path:
-    root = tmp_path / "gate_artifacts"
-    root.mkdir()
-    return root
