@@ -39,7 +39,7 @@ def gate_artifacts_root(tmp_path: Path) -> Path:
     return root
 
 
-def test_gate_summary_delivery_seal_failure_when_seal_invalid() -> None:
+def test_gate_summary_delivery_seal_failure_when_seal_invalid(gate_artifacts_root: Path) -> None:
     """Regression test: summary job fails when delivery_seal_required=True and seal is invalid.
 
     This reproduces the failure mode from sync PR #272 where a delivery PR on a stable
@@ -52,7 +52,7 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid() -> None:
         python_result="success",
         docker_result="skipped",
         docker_changed=False,
-        artifacts_root=Path("/tmp/gate_artifacts"),
+        artifacts_root=gate_artifacts_root,
         summary_path=None,
         output_path=None,
         delivery_seal_required=True,
@@ -68,7 +68,7 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid() -> None:
     assert "Maint 71 must complete bounded review settlement" in result.lines[2]
 
 
-def test_gate_summary_delivery_seal_success_when_seal_valid() -> None:
+def test_gate_summary_delivery_seal_success_when_seal_valid(gate_artifacts_root: Path) -> None:
     """Gate summary succeeds when delivery_seal_required=True and seal is valid."""
     context = SummaryContext(
         doc_only=False,
@@ -77,7 +77,7 @@ def test_gate_summary_delivery_seal_success_when_seal_valid() -> None:
         python_result="success",
         docker_result="skipped",
         docker_changed=False,
-        artifacts_root=Path("/tmp/gate_artifacts"),
+        artifacts_root=gate_artifacts_root,
         summary_path=None,
         output_path=None,
         delivery_seal_required=True,
