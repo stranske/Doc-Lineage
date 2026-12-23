@@ -81,7 +81,12 @@ def _assert_pytest_reported_test_failure(
 
 
 def _sync_delivery_ref_available() -> bool:
-    from tests.test_repo_hygiene import ensure_sync_workflows_delivery_ref
+    try:
+        from tests.test_repo_hygiene import ensure_sync_workflows_delivery_ref
+    except ImportError:
+        # ``check_deliberate_break`` copies this file onto an older base checkout that may
+        # predate ``ensure_sync_workflows_delivery_ref``; optional delivery simulations skip.
+        return False
 
     return ensure_sync_workflows_delivery_ref()
 
@@ -118,6 +123,8 @@ def test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests() ->
 
     deliberate-break: test-id=tests/workflows/test_gate_summary_sync_pr_279.py::
     test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests
+    test-file=tests/workflows/test_gate_summary_sync_pr_279.py
+    break-file=.github/scripts/gate_summary.py
     """
     from tests.test_repo_hygiene import _exclusive_repo_tree_mutation
 
