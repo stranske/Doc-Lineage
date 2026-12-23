@@ -16,7 +16,7 @@ from reportlab.lib.utils import ImageReader
 from reportlab.pdfgen import canvas
 
 from doc_lineage.extract import ExtractCache, extract, reset_cache
-from doc_lineage.extract.ocr import CallableOCRBackend
+from doc_lineage.extract.ocr import CallableOCRBackend, TesseractOCRBackend
 from tests.ingest.test_docling_segmenter import _font_encoded_pdf
 
 ROTATED_READING_ORDER = "ROTATED READING ORDER"
@@ -549,6 +549,99 @@ def test_failed_recognizer_remains_retryable_with_same_disk_cache(cache_dir, tmp
     assert [span.text for span in second.spans] == ["recovered after failure"]
     assert "page 1" in caplog.text and "RuntimeError" in caplog.text
     assert "private document text" not in caplog.text
+
+
+def test_tesseract_transient_failure_recovers_with_memory_cache(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytesseract = pytest.importorskip("pytesseract")
+    pdf_path = tmp_path / "retryable-memory.pdf"
+    _write_image_only_pdf(pdf_path)
+    calls: list[int] = []
+
+    def image_to_string(_image: object) -> str:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("secret ocr failure detail")
+        return "memory cache recovery"
+
+    monkeypatch.setattr(pytesseract, "image_to_string", image_to_string)
+    backend = TesseractOCRBackend()
+    active_cache = ExtractCache(None)
+
+    first = extract(pdf_path, ocr_backend=backend, cache=active_cache)
+    assert first.coverage.unreadable_pages == (1,)
+    assert first.spans == []
+    assert active_cache.get(first.stable_id, 1, "ocr") is None
+
+    second = extract(pdf_path, ocr_backend=backend, cache=active_cache)
+    assert len(calls) >= 2
+    assert second.coverage.pages_recognized == 1
+    assert [span.text for span in second.spans] == ["memory cache recovery"]
+    assert "page 1" in caplog.text and "RuntimeError" in caplog.text
+    assert "secret ocr failure detail" not in caplog.text
+
+
+def test_tesseract_transient_failure_recovers_with_reopened_disk_cache(
+    cache_dir: Path,
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytesseract = pytest.importorskip("pytesseract")
+    pdf_path = tmp_path / "retryable-disk.pdf"
+    _write_image_only_pdf(pdf_path)
+    calls: list[int] = []
+
+    def image_to_string(_image: object) -> str:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("secret disk retry detail")
+        return "disk cache recovery"
+
+    monkeypatch.setattr(pytesseract, "image_to_string", image_to_string)
+    backend = TesseractOCRBackend()
+
+    first = extract(pdf_path, ocr_backend=backend, cache=ExtractCache(cache_dir))
+    assert first.coverage.unreadable_pages == (1,)
+    assert not (cache_dir / first.stable_id / "page-1.json").exists()
+
+    second = extract(
+        pdf_path,
+        ocr_backend=backend,
+        cache=ExtractCache(cache_dir),
+    )
+    assert len(calls) >= 2
+    assert second.coverage.pages_recognized == 1
+    assert [span.text for span in second.spans] == ["disk cache recovery"]
+    assert "page 1" in caplog.text and "RuntimeError" in caplog.text
+    assert "secret disk retry detail" not in caplog.text
+
+
+def test_tesseract_blank_transcription_cached_as_unreadable(
+    cache_dir: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    pytesseract = pytest.importorskip("pytesseract")
+    pdf_path = tmp_path / "blank-ocr.pdf"
+    _write_image_only_pdf(pdf_path)
+    monkeypatch.setattr(pytesseract, "image_to_string", lambda _image: "   ")
+
+    document = extract(
+        pdf_path,
+        ocr_backend=TesseractOCRBackend(),
+        cache=ExtractCache(cache_dir),
+    )
+    assert document.spans == []
+    assert document.coverage.unreadable_pages == (1,)
+    page_entry = cache_dir / document.stable_id / "page-1.json"
+    assert page_entry.exists()
+    payload = json.loads(page_entry.read_text(encoding="utf-8"))
+    assert payload["spans"] == []
+    assert payload["ocr_mode"] == "ocr"
 
 
 def _unsupported_font_pdf(path: Path) -> None:

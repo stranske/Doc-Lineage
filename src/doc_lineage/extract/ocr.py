@@ -20,7 +20,12 @@ class OCRBackend(ABC):
 
     @abstractmethod
     def recognize(self, image: Image, *, rotation: int = 0) -> str | None:
-        """Return recognized text or ``None`` when recognition is unavailable."""
+        """Return recognized text or ``None`` after a successful blank read.
+
+        Execution failures from the underlying engine (``OSError``,
+        ``RuntimeError``, ``ValueError``) must propagate so callers can treat
+        them as retryable rather than caching a finished blank outcome.
+        """
 
 
 class TesseractOCRBackend(OCRBackend):
@@ -35,13 +40,7 @@ class TesseractOCRBackend(OCRBackend):
         rotated = image
         if rotation % 360 != 0:
             rotated = image.rotate(-rotation, expand=True)
-        try:
-            text = pytesseract.image_to_string(rotated).strip()
-        except (OSError, RuntimeError, ValueError):
-            # Covers pytesseract.TesseractNotFoundError (an OSError subclass) and
-            # a Tesseract binary that is present but fails on this page: both are
-            # "recognition unavailable", which the caller records as unreadable.
-            return None
+        text = pytesseract.image_to_string(rotated).strip()
         return text or None
 
 
