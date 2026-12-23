@@ -163,12 +163,10 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     )
 
     assert outputs["state"] == "failure"
-    # Doc-Lineage#277 was reproduced on main b1c57ab with the Workflows b24f99cc
-    # sync source: seal_job_failed reported "exact head sealed"; body_seal_mismatch passed.
-    # Both cases pass with the Workflows#6003 template at 52c06da.
     assert outputs["description"] == f"Generated delivery is not sealed: {reason}.", (
-        "On a sync PR, check the Workflows gate_summary.py source against "
-        "the seal-reason fix and regression in stranske/Workflows#6003."
+        "On a sync PR, investigate the synced gate_summary.py in stranske/Workflows. "
+        "If seal_job_failed reports 'exact head sealed', see the regression fix in "
+        "stranske/Workflows#6003."
     )
 
 
