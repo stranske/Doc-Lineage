@@ -42,6 +42,29 @@ def patch_staff_fee_grammar_without_first_close_discount(monkeypatch: pytest.Mon
     monkeypatch.setattr(ingest, "_FEE_STAFF", stripped)
 
 
+def write_synthetic_staff_memo_pdf(path: Path, bullets: Sequence[str]) -> Path:
+    """Write a deterministic one-page synthetic staff memo PDF preserving Unicode bullets."""
+    import reportlab
+    from reportlab.pdfbase import pdfmetrics
+    from reportlab.pdfbase.ttfonts import TTFont
+    from reportlab.pdfgen import canvas
+
+    if "Vera" not in pdfmetrics.getRegisteredFontNames():
+        vera_path = Path(reportlab.__file__).parent / "fonts" / "Vera.ttf"
+        pdfmetrics.registerFont(TTFont("Vera", str(vera_path)))
+
+    pdf = canvas.Canvas(str(path), invariant=1)
+    pdf.setFont("Vera", 10)
+    pdf.drawString(40, 770, "FEES: Fees are aligned with industry standards.")
+    y = 745
+    for bullet in bullets:
+        pdf.drawString(40, y, bullet)
+        y -= 20
+    pdf.showPage()
+    pdf.save()
+    return path
+
+
 @pytest.fixture
 def docling_items(monkeypatch: pytest.MonkeyPatch) -> Callable[[Sequence[tuple[int, str]]], None]:
     """Install a converter with explicit text-item/page provenance, without model downloads."""
