@@ -161,8 +161,9 @@ def test_gate_summary_seal_failure_diagnostic_points_to_upstream_fix() -> None:
     [
         ("0" * 40, "success", "sealed head does not match the PR head"),
         (_PR_272_HEAD, "failure", "generated delivery seal job failed"),
+        ("0" * 40, "failure", "sealed head does not match the PR head"),
     ],
-    ids=["body_seal_mismatch", "seal_job_failed"],
+    ids=["body_seal_mismatch", "seal_job_failed", "body_seal_mismatch_and_job_failed"],
 )
 def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     tmp_path: Path,
@@ -174,6 +175,7 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     """The workflow step holds a stable delivery whose seal is invalid, naming the cause.
 
     A failed seal job must not be explained by a valid body record's "exact head sealed".
+    If the body record also fails validation, keep its specific failure reason.
     """
     outputs = _run_summarize_step(
         tmp_path,
