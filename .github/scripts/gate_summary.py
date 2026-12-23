@@ -528,6 +528,7 @@ def build_context() -> SummaryContext:
         _resolve_path("GITHUB_EVENT_PATH")
     )
     if _normalize(os.environ.get("DELIVERY_SEAL_RESULT"), "success") == "failure":
+        # Consumer #276 / sync PR #279: a valid PR-body seal must not explain a failed job.
         # Keep the event's reason only when it is itself a failure; a valid body record
         # reports "exact head sealed", which must not explain a failed seal job.
         if not delivery_seal_required or delivery_seal_valid:

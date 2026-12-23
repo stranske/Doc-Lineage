@@ -112,30 +112,6 @@ def test_pre_276_or_fallback_keeps_exact_head_sealed_reason() -> None:
     assert reason == "exact head sealed"
 
 
-def test_pre_276_context_matches_seal_job_failed_ci_assertion(gate_artifacts_root: Path) -> None:
-    """Run 51282052301 failed because Gate described a failed seal job as 'exact head sealed'."""
-    gate_summary = _load_gate_summary()
-
-    context = gate_summary.SummaryContext(
-        doc_only=False,
-        run_core=True,
-        reason="",
-        python_result="success",
-        docker_result="skipped",
-        docker_changed=False,
-        artifacts_root=gate_artifacts_root,
-        summary_path=None,
-        output_path=None,
-        delivery_seal_required=True,
-        delivery_seal_valid=False,
-        delivery_seal_reason="exact head sealed",
-    )
-    result = gate_summary.summarize(context)
-
-    assert result.state == "failure"
-    assert result.description == "Generated delivery is not sealed: exact head sealed."
-
-
 def test_build_context_post_276_names_failed_seal_job_on_valid_body_record(
     tmp_path: Path, gate_artifacts_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -176,7 +152,11 @@ def test_sync_delivery_head_still_carries_pre_276_gate_summary() -> None:
 def test_seal_job_failed_workflow_case_matches_python_ci_matrix(
     tmp_path: Path, gate_artifacts_root: Path
 ) -> None:
-    """Named CI case from run 51282052301 (python 3.13 and 3.14 share the same checkout)."""
+    """Named CI case from run 51282052301 (python 3.13 and 3.14 share the same checkout).
+
+    Pre-#276 build_context kept "exact head sealed" from a valid body record; the fix is in
+    ``gate_summary.build_context`` (#276 / issue #281).
+    """
     from tests.workflows.test_gate_summary_sync_pr_272 import (
         _assert_seal_failure_description,
         _pr_272_snapshot,
