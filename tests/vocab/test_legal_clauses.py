@@ -84,13 +84,20 @@ def test_installed_wheel_loads_bundled_vocabulary_despite_adjacent_decoy(tmp_pat
     checkout.mkdir()
     for name in ("pyproject.toml", "README.md", "LICENSE"):
         shutil.copy2(root / name, checkout / name)
-    shutil.copytree(root / "src" / "doc_lineage", checkout / "src" / "doc_lineage")
-    shutil.copytree(root / "vocab", checkout / "vocab")
+    # Exclude transient files: a concurrent run may delete __pycache__/*.pyc
+    # entries mid-copy, which otherwise makes copytree raise FileNotFoundError.
+    ignore_transient = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".coverage*")
+    shutil.copytree(
+        root / "src" / "doc_lineage", checkout / "src" / "doc_lineage", ignore=ignore_transient
+    )
+    shutil.copytree(root / "vocab", checkout / "vocab", ignore=ignore_transient)
     # pyproject packages the synced contract schemas as doc_lineage._contracts,
     # so the wheel build needs them here too. The subject of this test is still
     # the vocabulary resource; this only keeps the temp checkout buildable.
     shutil.copytree(
-        root / "docs" / "contracts" / "schemas", checkout / "docs" / "contracts" / "schemas"
+        root / "docs" / "contracts" / "schemas",
+        checkout / "docs" / "contracts" / "schemas",
+        ignore=ignore_transient,
     )
     wheels = tmp_path / "wheels"
     wheels.mkdir()
