@@ -19,6 +19,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.xdist_group(name="gate_summary_repo_tree")
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _GATE_SUMMARY_PATH = REPO_ROOT / ".github" / "scripts" / "gate_summary.py"
 _SYNC_DELIVERY_REF = "origin/sync/workflows-delivery"
@@ -108,21 +110,22 @@ def test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests() ->
     broken = original.replace(_POST_276_SEAL_FAILURE_BLOCK, _PRE_276_SEAL_FAILURE_BLOCK)
 
     with _exclusive_repo_tree_mutation():
-        try:
-            path.write_text(broken, encoding="utf-8")
-            for nodeid in _NAMED_CI_SEAL_JOB_PYTEST_IDS:
-                completed = subprocess.run(
-                    [sys.executable, "-m", "pytest", nodeid, "-q"],
-                    cwd=REPO_ROOT,
-                    capture_output=True,
-                    text=True,
-                    check=False,
-                )
-                assert completed.returncode != 0, (
-                    f"Expected deliberate break to fail {nodeid}; "
-                    f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
-                )
-        finally:
+        path.write_text(broken, encoding="utf-8")
+    try:
+        for nodeid in _NAMED_CI_SEAL_JOB_PYTEST_IDS:
+            completed = subprocess.run(
+                [sys.executable, "-m", "pytest", nodeid, "-q"],
+                cwd=REPO_ROOT,
+                capture_output=True,
+                text=True,
+                check=False,
+            )
+            assert completed.returncode != 0, (
+                f"Expected deliberate break to fail {nodeid}; "
+                f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+            )
+    finally:
+        with _exclusive_repo_tree_mutation():
             path.write_text(original, encoding="utf-8")
 
 

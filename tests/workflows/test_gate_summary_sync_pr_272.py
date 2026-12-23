@@ -22,6 +22,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.xdist_group(name="gate_summary_repo_tree")
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _GATE_SUMMARY_PATH = REPO_ROOT / ".github" / "scripts" / "gate_summary.py"
 
