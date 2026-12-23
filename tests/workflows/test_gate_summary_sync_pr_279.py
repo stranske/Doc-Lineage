@@ -167,6 +167,48 @@ def test_sync_delivery_head_still_carries_pre_276_gate_summary() -> None:
     )
 
 
+def _simulated_regeneration_gate_summary_from_delivery() -> str:
+    synced = _git_show_gate_summary(_SYNC_DELIVERY_REF)
+    assert _PRE_276_SEAL_FAILURE_BLOCK in synced
+    regenerated = synced.replace(_PRE_276_SEAL_FAILURE_BLOCK, _POST_276_SEAL_FAILURE_BLOCK)
+    assert _POST_276_OVERRIDE_GUARD in regenerated
+    assert not _PRE_276_OR_FALLBACK.search(regenerated)
+    return regenerated
+
+
+@pytest.mark.skipif(
+    not _sync_delivery_ref_available(),
+    reason="sync/workflows-delivery ref not fetched",
+)
+def test_sync_pr_279_post_regeneration_target_is_consumer_gate_summary() -> None:
+    """After maint-68 refresh, delivery ``gate_summary.py`` must match consumer #276 fix."""
+    regenerated = _simulated_regeneration_gate_summary_from_delivery()
+    consumer = _gate_summary_source()
+    assert regenerated == consumer
+
+
+@pytest.mark.skipif(
+    not _sync_delivery_ref_available(),
+    reason="sync/workflows-delivery ref not fetched",
+)
+def test_sync_pr_279_simulated_regeneration_passes_named_seal_job_regression(
+    tmp_path: Path, gate_artifacts_root: Path
+) -> None:
+    """Post-Workflows#6003 local preflight: rebased delivery tree passes the named CI seal case."""
+    from tests.test_repo_hygiene import _exclusive_repo_tree_mutation
+
+    path = _GATE_SUMMARY_PATH
+    original = path.read_text(encoding="utf-8")
+    regenerated = _simulated_regeneration_gate_summary_from_delivery()
+    with _exclusive_repo_tree_mutation():
+        path.write_text(regenerated, encoding="utf-8")
+    try:
+        test_seal_job_failed_workflow_case_matches_python_ci_matrix(tmp_path, gate_artifacts_root)
+    finally:
+        with _exclusive_repo_tree_mutation():
+            path.write_text(original, encoding="utf-8")
+
+
 def test_seal_job_failed_workflow_case_matches_python_ci_matrix(
     tmp_path: Path, gate_artifacts_root: Path
 ) -> None:
@@ -199,3 +241,8 @@ def test_issue_281_local_preflight_named_python_ci_gate_and_deliberate_break(
     test_consumer_gate_summary_uses_post_276_seal_job_override()
     test_seal_job_failed_workflow_case_matches_python_ci_matrix(tmp_path, gate_artifacts_root)
     test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests()
+    if _sync_delivery_ref_available():
+        test_sync_pr_279_post_regeneration_target_is_consumer_gate_summary()
+        test_sync_pr_279_simulated_regeneration_passes_named_seal_job_regression(
+            tmp_path, gate_artifacts_root
+        )
