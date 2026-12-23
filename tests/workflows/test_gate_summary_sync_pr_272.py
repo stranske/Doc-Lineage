@@ -40,6 +40,7 @@ def _load_gate_summary():
 
 gate_summary = _load_gate_summary()
 SummaryContext = gate_summary.SummaryContext
+build_context = gate_summary.build_context
 summarize = gate_summary.summarize
 
 
@@ -187,6 +188,79 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
 
     assert outputs["state"] == "failure"
     _assert_seal_failure_description(outputs["description"], reason)
+
+
+def _build_context_from_snapshot(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    *,
+    snapshot: dict,
+    delivery_seal_result: str,
+) -> SummaryContext:
+    event_path = tmp_path / "build-context-event.json"
+    event_path.write_text(json.dumps({"pull_request": snapshot}), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("DELIVERY_SEAL_RESULT", delivery_seal_result)
+    monkeypatch.setenv("GATE_ARTIFACTS_ROOT", str(tmp_path / "gate_artifacts"))
+    monkeypatch.setenv("DOC_ONLY", "false")
+    monkeypatch.setenv("RUN_CORE", "true")
+    monkeypatch.setenv("PYTHON_RESULT", "success")
+    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    monkeypatch.delenv("GITHUB_OUTPUT", raising=False)
+    return build_context()
+
+
+@pytest.mark.parametrize(
+    ("sealed_head_sha", "delivery_seal_result", "valid", "reason"),
+    [
+        (_PR_272_HEAD, "success", True, "exact head sealed"),
+        (_PR_272_HEAD, "failure", False, "generated delivery seal job failed"),
+        ("0" * 40, "success", False, "sealed head does not match the PR head"),
+        ("0" * 40, "failure", False, "sealed head does not match the PR head"),
+    ],
+    ids=["sealed", "seal_job_failed", "body_seal_mismatch", "mismatch_and_job_failed"],
+)
+def test_build_context_seal_job_failure_does_not_mask_valid_seal(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    sealed_head_sha: str,
+    delivery_seal_result: str,
+    valid: bool,
+    reason: str,
+) -> None:
+    """build_context names the seal job, not ``exact head sealed``, when that job fails.
+
+    This pins the Workflows#6003 fix at the unit level: reverting it makes the
+    ``seal_job_failed`` case report the valid body record's reason instead.
+    A body record that is itself invalid keeps its more specific reason.
+    """
+    context = _build_context_from_snapshot(
+        tmp_path,
+        monkeypatch,
+        snapshot=_pr_272_snapshot(sealed_head_sha=sealed_head_sha),
+        delivery_seal_result=delivery_seal_result,
+    )
+
+    assert context.delivery_seal_required is True
+    assert context.delivery_seal_valid is valid
+    assert context.delivery_seal_reason == reason
+
+
+def test_build_context_seal_job_failure_keeps_missing_record_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    snapshot = _pr_272_snapshot()
+    snapshot["body"] = ""
+    context = _build_context_from_snapshot(
+        tmp_path,
+        monkeypatch,
+        snapshot=snapshot,
+        delivery_seal_result="failure",
+    )
+
+    assert context.delivery_seal_required is True
+    assert context.delivery_seal_valid is False
+    assert context.delivery_seal_reason == "missing delivery record"
 
 
 def test_gate_summary_stable_delivery_without_resolved_event_holds_gate(
