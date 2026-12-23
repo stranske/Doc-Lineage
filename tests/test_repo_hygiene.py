@@ -274,22 +274,6 @@ _SYNCED_SCRIPT_N816_IGNORE_SNIPPET = (
 )
 
 
-@contextmanager
-def _gate_ruff_without_synced_script_ignores() -> Iterator[None]:
-    pyproject = REPO_ROOT / "pyproject.toml"
-    original = pyproject.read_text(encoding="utf-8")
-    if _SYNCED_SCRIPT_N816_IGNORE_SNIPPET not in original:
-        raise AssertionError("expected synced-script N816 ignore block in pyproject.toml")
-    pyproject.write_text(
-        original.replace(_SYNCED_SCRIPT_N816_IGNORE_SNIPPET, "", 1),
-        encoding="utf-8",
-    )
-    try:
-        yield
-    finally:
-        pyproject.write_text(original, encoding="utf-8")
-
-
 def test_sync_pr_240_gate_summary_failure_owner_is_consumer_repo() -> None:
     """Sync-core owner: consumer pyproject ruff policy, not Workflows Gate summary infra."""
     with _exclusive_repo_tree_mutation():
@@ -299,19 +283,22 @@ def test_sync_pr_240_gate_summary_failure_owner_is_consumer_repo() -> None:
 
 
 def _deliberate_break_exception_tuple_name_triggers_gate_ruff(
-    relative_path: str, fixed_name: str, corrupted_name: str
+    tmp_path: Path, relative_path: str, fixed_name: str, corrupted_name: str
 ) -> None:
-    with _exclusive_repo_tree_mutation():
-        path = REPO_ROOT / relative_path
-        original = path.read_text(encoding="utf-8")
-        broken = original.replace(fixed_name, corrupted_name)
-        assert broken != original, f"{fixed_name!r} not present in {relative_path}"
-        path.write_text(broken, encoding="utf-8")
-        try:
-            with _gate_ruff_without_synced_script_ignores(), pytest.raises(AssertionError):
-                _assert_ruff_lint_matches_gate_scope()
-        finally:
-            path.write_text(original, encoding="utf-8")
+    # Other xdist workers read the checkout's pyproject.toml during these probes.
+    config = (REPO_ROOT / "pyproject.toml").read_text(encoding="utf-8")
+    assert _SYNCED_SCRIPT_N816_IGNORE_SNIPPET in config
+    (tmp_path / "pyproject.toml").write_text(
+        config.replace(_SYNCED_SCRIPT_N816_IGNORE_SNIPPET, "", 1), encoding="utf-8"
+    )
+    original = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+    broken = original.replace(fixed_name, corrupted_name)
+    assert broken != original, f"{fixed_name!r} not present in {relative_path}"
+    path = tmp_path / relative_path
+    path.parent.mkdir(parents=True)
+    path.write_text(broken, encoding="utf-8")
+    with pytest.raises(AssertionError, match=f"N816.*{re.escape(corrupted_name)}"):
+        _assert_ruff_lint_matches_gate_scope(tmp_path)
 
 
 # Sync PR #240 N816 sites restored on this branch; regenerate must keep these names so
@@ -487,11 +474,11 @@ def test_sync_pr_240_simulated_regeneration_passes_gate_ruff_scope() -> None:
         _assert_ruff_lint_matches_gate_scope(root)
 
 
-def test_deliberate_break_corrupted_exception_tuple_name_fails_ruff() -> None:
+def test_deliberate_break_corrupted_exception_tuple_name_fails_ruff(tmp_path: Path) -> None:
     """Sync regressions that mangle tuple names must fail the Gate lint step."""
     relative_path, fixed_name, corrupted_name = _SYNC_PR_240_EXCEPTION_TUPLE_FIXES[0]
     _deliberate_break_exception_tuple_name_triggers_gate_ruff(
-        relative_path, fixed_name, corrupted_name
+        tmp_path, relative_path, fixed_name, corrupted_name
     )
 
 
@@ -508,9 +495,9 @@ def test_deliberate_break_corrupted_exception_tuple_name_fails_ruff() -> None:
     ],
 )
 def test_sync_pr_240_n816_exception_tuple_corruption_fails_ruff(
-    relative_path: str, fixed_name: str, corrupted_name: str
+    tmp_path: Path, relative_path: str, fixed_name: str, corrupted_name: str
 ) -> None:
     """Each N816 violation shipped on sync PR #240 must fail Gate-equivalent ruff."""
     _deliberate_break_exception_tuple_name_triggers_gate_ruff(
-        relative_path, fixed_name, corrupted_name
+        tmp_path, relative_path, fixed_name, corrupted_name
     )

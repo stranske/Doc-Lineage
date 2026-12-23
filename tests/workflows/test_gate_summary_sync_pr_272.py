@@ -135,13 +135,35 @@ def _run_summarize_step(
     return outputs
 
 
+def _assert_seal_failure_description(description: str, reason: str) -> None:
+    assert description == f"Generated delivery is not sealed: {reason}.", (
+        "On a sync PR, investigate the synced gate_summary.py in stranske/Workflows. "
+        "If seal_job_failed reports 'exact head sealed', see the regression fix in "
+        "stranske/Workflows#6003."
+    )
+
+
+def test_gate_summary_seal_failure_diagnostic_points_to_upstream_fix() -> None:
+    with pytest.raises(AssertionError) as failure:
+        _assert_seal_failure_description(
+            "Generated delivery is not sealed: exact head sealed.",
+            "generated delivery seal job failed",
+        )
+
+    assert (
+        "If seal_job_failed reports 'exact head sealed', see the regression fix in "
+        "stranske/Workflows#6003."
+    ) in str(failure.value)
+
+
 @pytest.mark.parametrize(
     ("sealed_head_sha", "delivery_seal_result", "reason"),
     [
         ("0" * 40, "success", "sealed head does not match the PR head"),
         (_PR_272_HEAD, "failure", "generated delivery seal job failed"),
+        ("0" * 40, "failure", "sealed head does not match the PR head"),
     ],
-    ids=["body_seal_mismatch", "seal_job_failed"],
+    ids=["body_seal_mismatch", "seal_job_failed", "body_seal_mismatch_and_job_failed"],
 )
 def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     tmp_path: Path,
@@ -153,6 +175,7 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     """The workflow step holds a stable delivery whose seal is invalid, naming the cause.
 
     A failed seal job must not be explained by a valid body record's "exact head sealed".
+    If the body record also fails validation, keep its specific failure reason.
     """
     outputs = _run_summarize_step(
         tmp_path,
@@ -163,7 +186,7 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     )
 
     assert outputs["state"] == "failure"
-    assert outputs["description"] == f"Generated delivery is not sealed: {reason}."
+    _assert_seal_failure_description(outputs["description"], reason)
 
 
 def test_gate_summary_stable_delivery_without_resolved_event_holds_gate(
