@@ -77,6 +77,40 @@ def test_loader_does_not_hide_resource_import_failures(tmp_path, monkeypatch, fa
     assert caught.value is error
 
 
+def _copy_tree_excluding_transient_files(source: Path, destination: Path) -> None:
+    """Copy a checkout tree without transient files.
+
+    A concurrent run may delete ``__pycache__``/``*.pyc`` entries mid-copy,
+    which otherwise makes ``copytree`` raise ``FileNotFoundError``.
+    """
+    ignore_transient = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".coverage*")
+    shutil.copytree(source, destination, ignore=ignore_transient)
+
+
+def test_wheel_checkout_copy_excludes_transient_files(tmp_path):
+    source = tmp_path / "source"
+    (source / "__pycache__").mkdir(parents=True)
+    (source / "package").mkdir()
+    (source / "module.py").write_text("VALUE = 1\n", encoding="utf-8")
+    (source / "__pycache__" / "module.cpython-313.pyc").write_bytes(b"transient")
+    (source / "package" / "module.pyc").write_bytes(b"transient")
+    (source / "package" / "module.pyo").write_bytes(b"transient")
+    (source / ".coverage").write_text("transient", encoding="utf-8")
+    (source / ".coverage.worker-1").write_text("transient", encoding="utf-8")
+    (source / "package" / "data.json").write_text("{}", encoding="utf-8")
+
+    destination = tmp_path / "destination"
+    _copy_tree_excluding_transient_files(source, destination)
+
+    assert (destination / "module.py").read_text(encoding="utf-8") == "VALUE = 1\n"
+    assert (destination / "package" / "data.json").read_text(encoding="utf-8") == "{}"
+    assert not (destination / "__pycache__").exists()
+    assert not (destination / "package" / "module.pyc").exists()
+    assert not (destination / "package" / "module.pyo").exists()
+    assert not (destination / ".coverage").exists()
+    assert not (destination / ".coverage.worker-1").exists()
+
+
 def test_installed_wheel_loads_bundled_vocabulary_despite_adjacent_decoy(tmp_path):
     """Exercise the actual build configuration and resource lookup outside the checkout."""
     root = VOCAB_PATH.parent.parent
@@ -84,13 +118,16 @@ def test_installed_wheel_loads_bundled_vocabulary_despite_adjacent_decoy(tmp_pat
     checkout.mkdir()
     for name in ("pyproject.toml", "README.md", "LICENSE"):
         shutil.copy2(root / name, checkout / name)
-    shutil.copytree(root / "src" / "doc_lineage", checkout / "src" / "doc_lineage")
-    shutil.copytree(root / "vocab", checkout / "vocab")
+    _copy_tree_excluding_transient_files(
+        root / "src" / "doc_lineage", checkout / "src" / "doc_lineage"
+    )
+    _copy_tree_excluding_transient_files(root / "vocab", checkout / "vocab")
     # pyproject packages the synced contract schemas as doc_lineage._contracts,
     # so the wheel build needs them here too. The subject of this test is still
     # the vocabulary resource; this only keeps the temp checkout buildable.
-    shutil.copytree(
-        root / "docs" / "contracts" / "schemas", checkout / "docs" / "contracts" / "schemas"
+    _copy_tree_excluding_transient_files(
+        root / "docs" / "contracts" / "schemas",
+        checkout / "docs" / "contracts" / "schemas",
     )
     wheels = tmp_path / "wheels"
     wheels.mkdir()
