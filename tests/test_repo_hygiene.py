@@ -395,10 +395,11 @@ def test_sync_pr_240_open_delivery_head_still_has_tuple_corruption(
     if not _sync_pr_240_delivery_ref_available():
         pytest.skip(f"{_SYNC_PR_240_DELIVERY_REF} not available in this checkout")
     delivery_text = _git_show_text(_SYNC_PR_240_DELIVERY_REF, relative_path)
-    assert corrupted_name in delivery_text, (
-        f"{relative_path} on {_SYNC_PR_240_DELIVERY_REF} no longer has {corrupted_name!r}; "
-        "re-run Gate on PR #240 and close the post-merge preflight if green"
-    )
+    if corrupted_name not in delivery_text:
+        pytest.skip(
+            f"{relative_path} on {_SYNC_PR_240_DELIVERY_REF} already regenerated; "
+            "close post-merge preflight for sync PR #240 when Gate is green"
+        )
     assert fixed_name not in delivery_text
 
 
@@ -409,12 +410,16 @@ def test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch() -> 
     for relative_path, fixed_name, corrupted_name in _SYNC_PR_240_EXCEPTION_TUPLE_FIXES:
         delivery_text = _git_show_text(_SYNC_PR_240_DELIVERY_REF, relative_path)
         consumer_text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
-        assert corrupted_name in delivery_text
         assert fixed_name in consumer_text
         assert corrupted_name not in consumer_text
-        assert (
-            delivery_text != consumer_text
-        ), f"{relative_path} already matches consumer fix; re-verify Gate on PR #240"
+        if corrupted_name in delivery_text:
+            assert fixed_name not in delivery_text
+            assert (
+                delivery_text != consumer_text
+            ), f"{relative_path} still corrupt but matches consumer fix; re-verify Gate on PR #240"
+        else:
+            assert fixed_name in delivery_text
+            assert delivery_text == consumer_text
 
 
 def test_sync_pr_240_simulated_regeneration_clears_delivery_n816() -> None:
