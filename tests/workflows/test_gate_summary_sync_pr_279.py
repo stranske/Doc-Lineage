@@ -12,6 +12,7 @@ refresh requires stranske/Workflows#6003 on the regenerated sync branch.
 
 from __future__ import annotations
 
+import importlib.util
 import re
 import subprocess
 import sys
@@ -53,6 +54,30 @@ _NAMED_CI_SEAL_JOB_PYTEST_IDS = (
 
 def _gate_summary_source() -> str:
     return _GATE_SUMMARY_PATH.read_text(encoding="utf-8")
+
+
+def _pytest_subprocess_argv(nodeid: str) -> list[str]:
+    """Run a single pytest node in a subprocess (disable xdist when the plugin is installed)."""
+    argv = [sys.executable, "-m", "pytest", nodeid, "-q"]
+    if importlib.util.find_spec("xdist") is not None:
+        argv.extend(["-n", "0"])
+    return argv
+
+
+def _assert_pytest_reported_test_failure(
+    completed: subprocess.CompletedProcess[str], nodeid: str
+) -> None:
+    merged = f"{completed.stdout}\n{completed.stderr}"
+    assert (
+        "unrecognized arguments" not in merged
+    ), f"pytest did not run {nodeid}; stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+    assert completed.returncode != 0, (
+        f"Expected deliberate break to fail {nodeid}; "
+        f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+    )
+    assert (
+        "FAILED" in merged
+    ), f"Expected pytest to report FAILED for {nodeid} after deliberate break;\n{merged}"
 
 
 def _sync_delivery_ref_available() -> bool:
@@ -106,16 +131,13 @@ def test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests() ->
     try:
         for nodeid in _NAMED_CI_SEAL_JOB_PYTEST_IDS:
             completed = subprocess.run(
-                [sys.executable, "-m", "pytest", nodeid, "-q", "-n0"],
+                _pytest_subprocess_argv(nodeid),
                 cwd=REPO_ROOT,
                 capture_output=True,
                 text=True,
                 check=False,
             )
-            assert completed.returncode != 0, (
-                f"Expected deliberate break to fail {nodeid}; "
-                f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
-            )
+            _assert_pytest_reported_test_failure(completed, nodeid)
     finally:
         with _exclusive_repo_tree_mutation():
             path.write_text(original, encoding="utf-8")
