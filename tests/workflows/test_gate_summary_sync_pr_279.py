@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -27,6 +28,28 @@ _PRE_276_OR_FALLBACK = re.compile(
 )
 _POST_276_OVERRIDE_GUARD = (
     "Keep the event's reason only when it is itself a failure; a valid body record"
+)
+_POST_276_SEAL_FAILURE_BLOCK = """    if _normalize(os.environ.get("DELIVERY_SEAL_RESULT"), "success") == "failure":
+        # Consumer #276 / sync PR #279: a valid PR-body seal must not explain a failed job.
+        # Keep the event's reason only when it is itself a failure; a valid body record
+        # reports "exact head sealed", which must not explain a failed seal job.
+        if not delivery_seal_required or delivery_seal_valid:
+            delivery_seal_reason = "generated delivery seal job failed"
+        delivery_seal_required = True
+        delivery_seal_valid = False
+"""
+_PRE_276_SEAL_FAILURE_BLOCK = """    if _normalize(os.environ.get("DELIVERY_SEAL_RESULT"), "success") == "failure":
+        delivery_seal_required = True
+        delivery_seal_valid = False
+        delivery_seal_reason = delivery_seal_reason or "generated delivery seal job failed"
+"""
+_NAMED_CI_SEAL_JOB_PYTEST_IDS = (
+    "tests/workflows/test_gate_summary_sync_pr_272.py::"
+    "test_gate_summary_delivery_seal_failure_when_seal_invalid[seal_job_failed]",
+    "tests/workflows/test_gate_summary_sync_pr_279.py::"
+    "test_seal_job_failed_workflow_case_matches_python_ci_matrix",
+    "tests/workflows/test_gate_summary_sync_pr_272.py::"
+    "test_build_context_failed_seal_job_overrides_exact_head_seal_reason",
 )
 
 
@@ -73,6 +96,34 @@ def gate_artifacts_root(tmp_path: Path) -> Path:
     root = tmp_path / "gate_artifacts"
     root.mkdir()
     return root
+
+
+def test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests() -> None:
+    """Acceptance gate: restoring run-51282052301 behaviour must fail the named python-ci tests."""
+    from tests.test_repo_hygiene import _exclusive_repo_tree_mutation
+
+    path = _GATE_SUMMARY_PATH
+    original = path.read_text(encoding="utf-8")
+    assert _POST_276_SEAL_FAILURE_BLOCK in original
+    broken = original.replace(_POST_276_SEAL_FAILURE_BLOCK, _PRE_276_SEAL_FAILURE_BLOCK)
+
+    with _exclusive_repo_tree_mutation():
+        try:
+            path.write_text(broken, encoding="utf-8")
+            for nodeid in _NAMED_CI_SEAL_JOB_PYTEST_IDS:
+                completed = subprocess.run(
+                    [sys.executable, "-m", "pytest", nodeid, "-q"],
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                assert completed.returncode != 0, (
+                    f"Expected deliberate break to fail {nodeid}; "
+                    f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+                )
+        finally:
+            path.write_text(original, encoding="utf-8")
 
 
 def test_pre_276_or_fallback_keeps_exact_head_sealed_reason() -> None:
