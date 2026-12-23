@@ -156,6 +156,32 @@ def test_gate_summary_seal_failure_diagnostic_points_to_upstream_fix() -> None:
     ) in str(failure.value)
 
 
+def test_build_context_failed_seal_job_overrides_exact_head_seal_reason(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """A failed seal job must not surface the PR body's valid 'exact head sealed' reason."""
+    snapshot = _pr_272_snapshot()
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps({"pull_request": snapshot}),
+        encoding="utf-8",
+    )
+    artifacts = tmp_path / "artifacts"
+    artifacts.mkdir()
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("GATE_ARTIFACTS_ROOT", str(artifacts))
+    monkeypatch.setenv("DELIVERY_SEAL_RESULT", "failure")
+    monkeypatch.setenv("DOC_ONLY", "false")
+    monkeypatch.setenv("RUN_CORE", "true")
+    monkeypatch.setenv("PYTHON_RESULT", "success")
+
+    context = gate_summary.build_context()
+
+    assert context.delivery_seal_required
+    assert not context.delivery_seal_valid
+    assert context.delivery_seal_reason == "generated delivery seal job failed"
+
+
 @pytest.mark.parametrize(
     ("sealed_head_sha", "delivery_seal_result", "reason"),
     [
