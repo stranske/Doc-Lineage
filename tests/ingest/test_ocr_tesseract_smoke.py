@@ -7,7 +7,10 @@ from pathlib import Path
 
 import pytest
 
+from doc_lineage.extract import ExtractCache, extract
+from doc_lineage.extract.ocr import TesseractOCRBackend
 from doc_lineage.ingest import ingest_document
+from tests.test_extract_coverage import _write_image_only_pdf
 
 FIXTURE = Path(__file__).resolve().parents[1] / "fixtures" / "synthetic_lpa.pdf"
 
@@ -54,3 +57,43 @@ def test_default_backend_recovers_image_only_pdf(tmp_path: Path) -> None:
     recovered = " ".join(segment.text for segment in result.segments).upper()
     assert "MANAGEMENT FEE" in recovered
     assert "1.75" in recovered
+
+
+def test_tesseract_backend_recovers_after_transient_runtime_error(
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Transient ``image_to_string`` failures must stay retryable through the real adapter."""
+    pytesseract = pytest.importorskip("pytesseract")
+
+    pdf_path = tmp_path / "transient-failure.pdf"
+    _write_image_only_pdf(pdf_path)
+    calls: list[int] = []
+
+    def image_to_string(_image: object) -> str:
+        calls.append(1)
+        if len(calls) == 1:
+            raise RuntimeError("page-specific failure must not be cached")
+        return "recovered after transient failure"
+
+    monkeypatch.setattr(pytesseract, "image_to_string", image_to_string)
+    backend = TesseractOCRBackend()
+    cache_root = tmp_path / "extract-cache"
+    active_cache = ExtractCache(cache_root)
+
+    first = extract(pdf_path, ocr_backend=backend, cache=active_cache)
+    assert first.coverage.unreadable_pages == (1,)
+    assert first.spans == []
+    page_entry = cache_root / first.stable_id / "page-1.json"
+    assert not page_entry.exists()
+
+    second = extract(pdf_path, ocr_backend=backend, cache=active_cache)
+    assert len(calls) >= 2
+    assert second.coverage.pages_recognized == 1
+    assert second.coverage.unreadable_pages == ()
+    assert len(second.spans) == 1 and second.spans[0].source == "ocr"
+    assert second.spans[0].text == "recovered after transient failure"
+    assert "page 1" in caplog.text and "RuntimeError" in caplog.text
+    assert "page-specific failure must not be cached" not in caplog.text
+    assert "recovered after transient failure" not in caplog.text
