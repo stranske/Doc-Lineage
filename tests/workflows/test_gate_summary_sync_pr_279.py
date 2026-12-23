@@ -60,12 +60,12 @@ def _git_show_gate_summary(ref: str) -> str:
 def test_consumer_gate_summary_uses_post_276_seal_job_override() -> None:
     """Fix at source: checkout must not keep the pre-#276 ``or`` fallback on failed seal jobs."""
     source = _gate_summary_source()
-    assert _POST_276_OVERRIDE_GUARD in source, (
-        "Expected #276 build_context override comment in gate_summary.py"
-    )
-    assert not _PRE_276_OR_FALLBACK.search(source), (
-        "gate_summary.py still uses delivery_seal_reason or ...; see stranske/Workflows#6003"
-    )
+    assert (
+        _POST_276_OVERRIDE_GUARD in source
+    ), "Expected #276 build_context override comment in gate_summary.py"
+    assert not _PRE_276_OR_FALLBACK.search(
+        source
+    ), "gate_summary.py still uses delivery_seal_reason or ...; see stranske/Workflows#6003"
 
 
 def test_pre_276_or_fallback_keeps_exact_head_sealed_reason() -> None:
