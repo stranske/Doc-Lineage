@@ -166,6 +166,61 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     assert outputs["description"] == f"Generated delivery is not sealed: {reason}."
 
 
+def test_gate_summary_stable_delivery_without_resolved_event_holds_gate(
+    tmp_path: Path, gate_artifacts_root: Path
+) -> None:
+    """Webhook payloads omit the delivery record; summary must hold until resolve runs."""
+    snapshot = _pr_272_snapshot()
+    event_path = tmp_path / "event.json"
+    event_path.write_text(
+        json.dumps(
+            {
+                "pull_request": {
+                    "number": snapshot["number"],
+                    "body": "",
+                    "head": snapshot["head"],
+                    "base": snapshot["base"],
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    output_path = tmp_path / "github_output"
+    env = {
+        key: value
+        for key, value in os.environ.items()
+        if not key.startswith(("GITHUB_", "GATE_", "DELIVERY_", "PYTHON_", "DOC"))
+    }
+    env.update(
+        {
+            "GITHUB_EVENT_PATH": str(event_path),
+            "GITHUB_OUTPUT": str(output_path),
+            "GATE_ARTIFACTS_ROOT": str(gate_artifacts_root),
+            "DOC_ONLY": "false",
+            "RUN_CORE": "true",
+            "PYTHON_RESULT": "success",
+            "DELIVERY_SEAL_RESULT": "success",
+            "DOCKER_CHANGED": "false",
+        }
+    )
+    completed = subprocess.run(
+        [sys.executable, str(_GATE_SUMMARY_PATH)],
+        cwd=REPO_ROOT,
+        env=env,
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert completed.returncode == 0, completed.stderr
+    outputs = {
+        line.partition("=")[0]: line.partition("=")[2]
+        for line in output_path.read_text(encoding="utf-8").splitlines()
+        if "=" in line
+    }
+    assert outputs["state"] == "failure"
+    assert outputs["description"] == "Generated delivery is not sealed: missing delivery record."
+
+
 def test_gate_summary_workflow_path_sealed_pr_272_passes_when_python_ci_passes(
     tmp_path: Path, gate_artifacts_root: Path
 ) -> None:
