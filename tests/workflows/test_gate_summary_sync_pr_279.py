@@ -190,3 +190,12 @@ def test_seal_job_failed_workflow_case_matches_python_ci_matrix(
     )
     assert outputs["state"] == "failure"
     _assert_seal_failure_description(outputs["description"], "generated delivery seal job failed")
+
+
+def test_issue_281_local_preflight_named_python_ci_gate_and_deliberate_break(
+    tmp_path: Path, gate_artifacts_root: Path
+) -> None:
+    """One-shot local acceptance: fix present, named CI case green, deliberate break fails tests."""
+    test_consumer_gate_summary_uses_post_276_seal_job_override()
+    test_seal_job_failed_workflow_case_matches_python_ci_matrix(tmp_path, gate_artifacts_root)
+    test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests()
