@@ -32,6 +32,10 @@ SUPPORTED_STAFF_FEE_BULLET = (
     "\u2022 Management Fee: 1.55% of capital commitments during the investment period, "
     "including a 15bps first-close discount. Afterward, 1.35% of invested capital."
 )
+SUPPORTED_STAFF_FEE_BULLET_NO_DISCOUNT = (
+    "\u2022 Management Fee: 2.0% of capital commitments during the investment period. "
+    "Afterward, 1.25% of invested capital."
+)
 COMPETING_STAFF_FEE_BULLET = "\u2022 Management Fee: 2% instead."
 
 
@@ -98,6 +102,12 @@ def test_deliberate_break_staff_fee_grammar_leaves_fee_unresolved(
             "Term: 10 years \u2022 Management Fee: 1.75% of capital commitments during the "
             "investment period. Afterward, 1.5% of invested capital. \u2022 Carry: 20%",
             ("1.75", "1.5"),
+        ),
+        (
+            "FEES: Fees are aligned with industry standards. \u2022 Management Fee: 1.55% of "
+            "capital commitments during the investment period, including a 15bps first-close "
+            "discount. Afterward, 1.35% of invested capital. \u2022 Carried Interest: 20%",
+            ("1.55", "1.35"),
         ),
     ],
 )
@@ -169,8 +179,17 @@ def test_staff_fee_bounded_match_rejects_unbounded_or_qualified_clauses(text: st
     [
         ("Carry: 20%", 0),
         (SUPPORTED_STAFF_FEE_BULLET, 1),
+        (
+            f"FEES: Fees are aligned with industry standards. {SUPPORTED_STAFF_FEE_BULLET} "
+            "\u2022 Carried Interest: 20%",
+            1,
+        ),
         (f"{SUPPORTED_STAFF_FEE_BULLET} {COMPETING_STAFF_FEE_BULLET}", 2),
         (f"{COMPETING_STAFF_FEE_BULLET} {SUPPORTED_STAFF_FEE_BULLET}", 2),
+        (
+            f"FEES: Management fees are reviewed annually. {SUPPORTED_STAFF_FEE_BULLET}",
+            2,
+        ),
         (
             "\uf0b7 Management Fee: 1.55% of capital commitments during the investment period. "
             "Afterward, 1.35% of invested capital. \uf0b7 Management Fees: 2% on co-investments.",
@@ -185,11 +204,23 @@ def test_staff_fee_candidate_count_counts_bullets_mentioning_management_fee(
     assert _staff_fee_candidate_count(text) == expected
 
 
-def test_synthetic_staff_memo_single_supported_bullet_asserts_schedule(tmp_path: Path) -> None:
-    """Control: a synthetic one-page memo with only the supported bullet asserts the schedule."""
+@pytest.mark.parametrize(
+    ("name", "bullet", "expected_rates"),
+    [
+        ("first_close_discount", SUPPORTED_STAFF_FEE_BULLET, (1.55, 1.35)),
+        ("without_discount", SUPPORTED_STAFF_FEE_BULLET_NO_DISCOUNT, (2.0, 1.25)),
+    ],
+)
+def test_synthetic_staff_memo_single_supported_bullet_asserts_schedule(
+    tmp_path: Path,
+    name: str,
+    bullet: str,
+    expected_rates: tuple[float, float],
+) -> None:
+    """Control: a synthetic one-page memo with only one supported bullet asserts the schedule."""
     memo_pdf = write_synthetic_staff_memo_pdf(
-        tmp_path / "synthetic-staff-memo.pdf",
-        [SUPPORTED_STAFF_FEE_BULLET, "\u2022 Carried Interest: 20% after an 8% preferred return."],
+        tmp_path / f"synthetic-staff-memo-{name}.pdf",
+        [bullet, "\u2022 Carried Interest: 20% after an 8% preferred return."],
     )
     ingested = ingest_document(
         memo_pdf,
@@ -197,6 +228,7 @@ def test_synthetic_staff_memo_single_supported_bullet_asserts_schedule(tmp_path:
         allow_docling=False,
         ocr_enabled=False,
     )
+    assert len(ingested.segments) == 1
     result = extract_variables(ingested.output_dir, source=memo_pdf, entity_ref=ENTITY_REF)
     assert result["unresolved"] == []
     (record,) = result["records"]
@@ -204,8 +236,12 @@ def test_synthetic_staff_memo_single_supported_bullet_asserts_schedule(tmp_path:
     assert record["value_structured"] == {
         "unit": "percent_per_annum",
         "schedule": [
-            {"rate": 1.55, "basis": "capital commitments", "period": "investment period"},
-            {"rate": 1.35, "basis": "invested capital", "period": "thereafter"},
+            {
+                "rate": expected_rates[0],
+                "basis": "capital commitments",
+                "period": "investment period",
+            },
+            {"rate": expected_rates[1], "basis": "invested capital", "period": "thereafter"},
         ],
     }
 
@@ -236,10 +272,37 @@ def test_synthetic_staff_memo_competing_fee_bullet_stays_unresolved(
         allow_docling=False,
         ocr_enabled=False,
     )
+    assert len(ingested.segments) == 1
     result = extract_variables(ingested.output_dir, source=memo_pdf, entity_ref=ENTITY_REF)
     assert result["records"] == []
     (unresolved,) = result["unresolved"]
     assert unresolved["status"] == "unresolved"
     assert unresolved["ontology_key"] == "legal.fees.management_rate"
     assert unresolved["reason"] == "multiple_management_fee_candidates"
+    assert "value_structured" not in unresolved
+    assert "value_text" not in unresolved
     assert unresolved["evidence_refs"] == [f"evidence/{ingested.evidence[0]['evidence_id']}.json"]
+
+
+def test_deliberate_break_bypassing_bullet_candidate_count_asserts_competing_bullet(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proves pre-fix behavior: without bullet candidate counting, competing bullets assert."""
+    import doc_lineage.ingest as ingest
+
+    monkeypatch.setattr(ingest, "_staff_fee_candidate_count", lambda _text: 1)
+    memo_pdf = write_synthetic_staff_memo_pdf(
+        tmp_path / "deliberate-break-competing.pdf",
+        [SUPPORTED_STAFF_FEE_BULLET, COMPETING_STAFF_FEE_BULLET],
+    )
+    ingested = ingest_document(
+        memo_pdf,
+        output_dir=tmp_path / "ingest",
+        allow_docling=False,
+        ocr_enabled=False,
+    )
+    assert len(ingested.segments) == 1
+    result = extract_variables(ingested.output_dir, source=memo_pdf, entity_ref=ENTITY_REF)
+    assert result["unresolved"] == []
+    assert len(result["records"]) == 1

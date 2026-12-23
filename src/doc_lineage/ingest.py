@@ -553,7 +553,6 @@ def _extract_verified(verified: VerifiedIngest, *, entity_ref: str) -> dict[str,
     else:
         segment, evidence, clause = candidates[0]
         match = _FEE.fullmatch(clause)
-        staff_match = _staff_fee_bounded_match(clause) if match is None else None
         prefix = segment.text[: segment.text.index(clause)].strip()
         value_text = clause
         schedule: list[dict[str, Any]] = []
@@ -576,21 +575,23 @@ def _extract_verified(verified: VerifiedIngest, *, entity_ref: str) -> dict[str,
                         schedule.append({"rate": float(token), "basis": basis, "period": period})
         elif _staff_fee_candidate_count(clause) > 1:
             reason = "multiple_management_fee_candidates"
-        elif staff_match is not None and evidence["excerpt"] == segment.text:
-            accepted = True
-            value_text = staff_match.group(0)
-            schedule = [
-                {
-                    "rate": float(staff_match.group(1)),
-                    "basis": "capital commitments",
-                    "period": "investment period",
-                },
-                {
-                    "rate": float(staff_match.group(2)),
-                    "basis": "invested capital",
-                    "period": "thereafter",
-                },
-            ]
+        else:
+            staff_match = _staff_fee_bounded_match(clause)
+            if staff_match is not None and evidence["excerpt"] == segment.text:
+                accepted = True
+                value_text = staff_match.group(0)
+                schedule = [
+                    {
+                        "rate": float(staff_match.group(1)),
+                        "basis": "capital commitments",
+                        "period": "investment period",
+                    },
+                    {
+                        "rate": float(staff_match.group(2)),
+                        "basis": "invested capital",
+                        "period": "thereafter",
+                    },
+                ]
         if not accepted:
             if reason is None:
                 reason = "unsupported_management_fee_clause"
