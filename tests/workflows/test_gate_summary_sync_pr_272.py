@@ -135,6 +135,27 @@ def _run_summarize_step(
     return outputs
 
 
+def _assert_seal_failure_description(description: str, reason: str) -> None:
+    assert description == f"Generated delivery is not sealed: {reason}.", (
+        "On a sync PR, investigate the synced gate_summary.py in stranske/Workflows. "
+        "If seal_job_failed reports 'exact head sealed', see the regression fix in "
+        "stranske/Workflows#6003."
+    )
+
+
+def test_gate_summary_seal_failure_diagnostic_points_to_upstream_fix() -> None:
+    with pytest.raises(AssertionError) as failure:
+        _assert_seal_failure_description(
+            "Generated delivery is not sealed: exact head sealed.",
+            "generated delivery seal job failed",
+        )
+
+    assert (
+        "If seal_job_failed reports 'exact head sealed', see the regression fix in "
+        "stranske/Workflows#6003."
+    ) in str(failure.value)
+
+
 @pytest.mark.parametrize(
     ("sealed_head_sha", "delivery_seal_result", "reason"),
     [
@@ -163,11 +184,7 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     )
 
     assert outputs["state"] == "failure"
-    assert outputs["description"] == f"Generated delivery is not sealed: {reason}.", (
-        "On a sync PR, investigate the synced gate_summary.py in stranske/Workflows. "
-        "If seal_job_failed reports 'exact head sealed', see the regression fix in "
-        "stranske/Workflows#6003."
-    )
+    _assert_seal_failure_description(outputs["description"], reason)
 
 
 def test_gate_summary_stable_delivery_without_resolved_event_holds_gate(
