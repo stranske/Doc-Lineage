@@ -163,7 +163,12 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     )
 
     assert outputs["state"] == "failure"
-    assert outputs["description"] == f"Generated delivery is not sealed: {reason}."
+    # gate_summary.py is overwritten by Workflows sync. Until stranske/Workflows#6002 lands,
+    # the Workflows copy reports "exact head sealed" for a failed seal job (Doc-Lineage#277).
+    assert outputs["description"] == f"Generated delivery is not sealed: {reason}.", (
+        "If a sync PR fails here, the synced gate_summary.py lacks the Doc-Lineage#276 fix; "
+        "fix it in stranske/Workflows (#6002), not locally."
+    )
 
 
 def test_gate_summary_stable_delivery_without_resolved_event_holds_gate(
