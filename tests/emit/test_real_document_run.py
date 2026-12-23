@@ -195,6 +195,7 @@ def test_competing_staff_fee_bullet_emits_no_facts_and_unresolved_warning(
 
     facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
     assert facts == []
+    assert list(out_dir.glob("evidence-*.json")) == []
 
     run_record = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
     assert run_record["status"] == "partial"
@@ -205,3 +206,31 @@ def test_competing_staff_fee_bullet_emits_no_facts_and_unresolved_warning(
     assert warning["code"] == "multiple_management_fee_candidates"
     assert warning["severity"] == "warning"
     assert "unresolved" in warning["message"]
+
+
+def test_deliberate_break_bypassing_bullet_candidate_count_emits_competing_facts(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Proves pre-fix reference-run behavior: bypassing bullet counting emits confident facts."""
+    import doc_lineage.ingest as ingest
+
+    monkeypatch.setattr(ingest, "_staff_fee_candidate_count", lambda _text: 1)
+    memo_pdf = write_synthetic_staff_memo_pdf(
+        tmp_path / "deliberate-break-competing-ref.pdf",
+        [
+            "\u2022 Management Fee: 1.55% of capital commitments during the investment period, "
+            "including a 15bps first-close discount. Afterward, 1.35% of invested capital.",
+            "\u2022 Management Fee: 2% instead.",
+        ],
+    )
+    out_dir = tmp_path / "run"
+    emit_reference_run(memo_pdf, out_dir, entity_ref=ENTITY_REF, as_of=AS_OF)
+
+    facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    assert len(facts) == 2
+    run_record = json.loads((out_dir / "run.json").read_text(encoding="utf-8"))
+    assert run_record["status"] == "success"
+    assert run_record["outputs"]["summary"]["fact_count"] == 2
+    assert run_record["outputs"]["summary"]["unresolved_count"] == 0
+    assert run_record["warnings"] == []
