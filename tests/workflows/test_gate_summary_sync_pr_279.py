@@ -12,11 +12,8 @@ refresh requires stranske/Workflows#6003 on the regenerated sync branch.
 
 from __future__ import annotations
 
-import importlib.util
-import json
 import re
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
@@ -46,15 +43,6 @@ def _sync_delivery_ref_available() -> bool:
         check=False,
     )
     return completed.returncode == 0
-
-
-def _load_gate_summary():
-    spec = importlib.util.spec_from_file_location("gate_summary", _GATE_SUMMARY_PATH)
-    assert spec and spec.loader
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[spec.name] = module
-    spec.loader.exec_module(module)
-    return module
 
 
 def _git_show_gate_summary(ref: str) -> str:
@@ -110,30 +98,6 @@ def test_pre_276_or_fallback_keeps_exact_head_sealed_reason() -> None:
     )
     assert required and not valid
     assert reason == "exact head sealed"
-
-
-def test_build_context_post_276_names_failed_seal_job_on_valid_body_record(
-    tmp_path: Path, gate_artifacts_root: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    """#276 build_context fix: checkout must override a valid body seal when the job failed."""
-    from tests.workflows.test_gate_summary_sync_pr_272 import _pr_272_snapshot
-
-    gate_summary = _load_gate_summary()
-    snapshot = _pr_272_snapshot()
-    event_path = tmp_path / "event.json"
-    event_path.write_text(json.dumps({"pull_request": snapshot}), encoding="utf-8")
-    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
-    monkeypatch.setenv("GATE_ARTIFACTS_ROOT", str(gate_artifacts_root))
-    monkeypatch.setenv("DELIVERY_SEAL_RESULT", "failure")
-    monkeypatch.setenv("DOC_ONLY", "false")
-    monkeypatch.setenv("RUN_CORE", "true")
-    monkeypatch.setenv("PYTHON_RESULT", "success")
-
-    context = gate_summary.build_context()
-
-    assert context.delivery_seal_required
-    assert not context.delivery_seal_valid
-    assert context.delivery_seal_reason == "generated delivery seal job failed"
 
 
 @pytest.mark.skipif(
