@@ -12,8 +12,11 @@ refresh requires stranske/Workflows#6003 on the regenerated sync branch.
 
 from __future__ import annotations
 
+import importlib.util
+import json
 import re
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -45,6 +48,15 @@ def _sync_delivery_ref_available() -> bool:
     return completed.returncode == 0
 
 
+def _load_gate_summary():
+    spec = importlib.util.spec_from_file_location("gate_summary", _GATE_SUMMARY_PATH)
+    assert spec and spec.loader
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
 def _git_show_gate_summary(ref: str) -> str:
     completed = subprocess.run(
         ["git", "show", f"{ref}:.github/scripts/gate_summary.py"],
@@ -66,6 +78,13 @@ def test_consumer_gate_summary_uses_post_276_seal_job_override() -> None:
     assert not _PRE_276_OR_FALLBACK.search(
         source
     ), "gate_summary.py still uses delivery_seal_reason or ...; see stranske/Workflows#6003"
+
+
+@pytest.fixture
+def gate_artifacts_root(tmp_path: Path) -> Path:
+    root = tmp_path / "gate_artifacts"
+    root.mkdir()
+    return root
 
 
 def test_pre_276_or_fallback_keeps_exact_head_sealed_reason() -> None:
@@ -91,6 +110,54 @@ def test_pre_276_or_fallback_keeps_exact_head_sealed_reason() -> None:
     )
     assert required and not valid
     assert reason == "exact head sealed"
+
+
+def test_pre_276_context_matches_seal_job_failed_ci_assertion(gate_artifacts_root: Path) -> None:
+    """Run 51282052301 failed because Gate described a failed seal job as 'exact head sealed'."""
+    gate_summary = _load_gate_summary()
+
+    context = gate_summary.SummaryContext(
+        doc_only=False,
+        run_core=True,
+        reason="",
+        python_result="success",
+        docker_result="skipped",
+        docker_changed=False,
+        artifacts_root=gate_artifacts_root,
+        summary_path=None,
+        output_path=None,
+        delivery_seal_required=True,
+        delivery_seal_valid=False,
+        delivery_seal_reason="exact head sealed",
+    )
+    result = gate_summary.summarize(context)
+
+    assert result.state == "failure"
+    assert result.description == "Generated delivery is not sealed: exact head sealed."
+
+
+def test_build_context_post_276_names_failed_seal_job_on_valid_body_record(
+    tmp_path: Path, gate_artifacts_root: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """#276 build_context fix: checkout must override a valid body seal when the job failed."""
+    from tests.workflows.test_gate_summary_sync_pr_272 import _pr_272_snapshot
+
+    gate_summary = _load_gate_summary()
+    snapshot = _pr_272_snapshot()
+    event_path = tmp_path / "event.json"
+    event_path.write_text(json.dumps({"pull_request": snapshot}), encoding="utf-8")
+    monkeypatch.setenv("GITHUB_EVENT_PATH", str(event_path))
+    monkeypatch.setenv("GATE_ARTIFACTS_ROOT", str(gate_artifacts_root))
+    monkeypatch.setenv("DELIVERY_SEAL_RESULT", "failure")
+    monkeypatch.setenv("DOC_ONLY", "false")
+    monkeypatch.setenv("RUN_CORE", "true")
+    monkeypatch.setenv("PYTHON_RESULT", "success")
+
+    context = gate_summary.build_context()
+
+    assert context.delivery_seal_required
+    assert not context.delivery_seal_valid
+    assert context.delivery_seal_reason == "generated delivery seal job failed"
 
 
 @pytest.mark.skipif(
@@ -125,10 +192,3 @@ def test_seal_job_failed_workflow_case_matches_python_ci_matrix(
     )
     assert outputs["state"] == "failure"
     _assert_seal_failure_description(outputs["description"], "generated delivery seal job failed")
-
-
-@pytest.fixture
-def gate_artifacts_root(tmp_path: Path) -> Path:
-    root = tmp_path / "gate_artifacts"
-    root.mkdir()
-    return root
