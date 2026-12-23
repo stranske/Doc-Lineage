@@ -303,11 +303,31 @@ def _deliberate_break_exception_tuple_name_triggers_gate_ruff(
 
 # Sync PR #240 N816 sites restored on this branch; regenerate must keep these names so
 # lint-ruff (and Gate summary) stay green after rebase onto main.
-_SYNC_PR_240_DELIVERY_REF = "origin/sync/workflows-delivery"
+_SYNC_WORKFLOWS_DELIVERY_BRANCH = "sync/workflows-delivery"
+_SYNC_PR_240_DELIVERY_REF = f"origin/{_SYNC_WORKFLOWS_DELIVERY_BRANCH}"
+
+
+def _sync_workflows_delivery_ref_available() -> bool:
+    return _git("rev-parse", "--verify", f"{_SYNC_PR_240_DELIVERY_REF}^{{commit}}").returncode == 0
+
+
+def ensure_sync_workflows_delivery_ref() -> bool:
+    """Best-effort fetch so workflow tests can simulate post-maint-68 delivery refresh."""
+    if _sync_workflows_delivery_ref_available():
+        return True
+    fetch = _git(
+        "fetch",
+        "origin",
+        f"{_SYNC_WORKFLOWS_DELIVERY_BRANCH}:refs/remotes/origin/{_SYNC_WORKFLOWS_DELIVERY_BRANCH}",
+        "--depth=1",
+    )
+    if fetch.returncode != 0:
+        return False
+    return _sync_workflows_delivery_ref_available()
 
 
 def _sync_pr_240_delivery_ref_available() -> bool:
-    return _git("rev-parse", "--verify", f"{_SYNC_PR_240_DELIVERY_REF}^{{commit}}").returncode == 0
+    return ensure_sync_workflows_delivery_ref()
 
 
 def _git_show_text(ref: str, relative_path: str) -> str:

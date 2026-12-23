@@ -60,14 +60,9 @@ def _gate_summary_source() -> str:
 
 
 def _sync_delivery_ref_available() -> bool:
-    completed = subprocess.run(
-        ["git", "rev-parse", "--verify", f"{_SYNC_DELIVERY_REF}^{{commit}}"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
-    return completed.returncode == 0
+    from tests.test_repo_hygiene import ensure_sync_workflows_delivery_ref
+
+    return ensure_sync_workflows_delivery_ref()
 
 
 def _git_show_gate_summary(ref: str) -> str:
@@ -101,7 +96,11 @@ def gate_artifacts_root(tmp_path: Path) -> Path:
 
 
 def test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests() -> None:
-    """Acceptance gate: restoring run-51282052301 behaviour must fail the named python-ci tests."""
+    """Acceptance gate: restoring run-51282052301 behaviour must fail the named python-ci tests.
+
+    deliberate-break: test-id=tests/workflows/test_gate_summary_sync_pr_279.py::
+    test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests
+    """
     from tests.test_repo_hygiene import _exclusive_repo_tree_mutation
 
     path = _GATE_SUMMARY_PATH
