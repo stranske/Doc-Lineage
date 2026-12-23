@@ -95,6 +95,7 @@ addopts = "-v"
 pythonpath = ["src"]
 markers = [
     "real_tesseract: opt-in smoke that requires the Tesseract executable and OCR extras",
+    "xdist_group(name): serialize tests that mutate the repo tree under pytest-xdist",
 ]
 
 [tool.coverage.run]
