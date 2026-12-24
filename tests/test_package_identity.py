@@ -15,8 +15,10 @@ import sys
 import tarfile
 import tomllib
 import zipfile
+from collections.abc import Callable
 from email.parser import BytesParser
 from email.policy import default
+from typing import Any
 
 
 def test_distribution_and_package_names_are_not_the_template_placeholder() -> None:
@@ -32,39 +34,39 @@ def test_package_imports_and_exposes_a_version() -> None:
     assert mod.__version__
 
 
-def _wheel_copytree_ignore() -> shutil.ignore_patterns:
-    return shutil.ignore_patterns(
-        ".git",
-        ".venv",
-        "build",
-        "dist",
-        "*.egg-info",
-        "__pycache__",
-        ".pytest_cache",
-        ".coverage",
-        ".coverage.*",
-    )
+_TRANSIENT_COPYTREE_PATTERNS: tuple[str, ...] = (
+    ".git",
+    ".gitnexus",
+    ".venv",
+    "build",
+    "dist",
+    "*.egg-info",
+    "__pycache__",
+    "*.pyc",
+    "*.pyo",
+    "*.pyc.*",
+    "*.pyo.*",
+    ".pytest_cache",
+    ".mypy_cache",
+    ".ruff_cache",
+    ".coverage",
+    ".coverage.*",
+    "node_modules",
+    ".workflows-lib",
+    "gate_artifacts",
+)
 
 
-def _sdist_copytree_ignore() -> shutil.ignore_patterns:
-    return shutil.ignore_patterns(
-        ".git",
-        ".gitnexus",
-        ".venv",
-        "build",
-        "dist",
-        "*.egg-info",
-        "__pycache__",
-        ".pytest_cache",
-        ".mypy_cache",
-        ".ruff_cache",
-        ".coverage",
-        ".coverage.*",
-    )
+def _wheel_copytree_ignore() -> Callable[[Any, list[str]], set[str]]:
+    return shutil.ignore_patterns(*_TRANSIENT_COPYTREE_PATTERNS)
+
+
+def _sdist_copytree_ignore() -> Callable[[Any, list[str]], set[str]]:
+    return shutil.ignore_patterns(*_TRANSIENT_COPYTREE_PATTERNS)
 
 
 def test_package_copytree_filters_exclude_coverage_artifacts(tmp_path: pathlib.Path) -> None:
-    """Both wheel and sdist packaging paths must ignore transient coverage worker files."""
+    """Both wheel and sdist packaging paths must ignore transient worker and cache files."""
     for label, ignore in (
         ("wheel", _wheel_copytree_ignore()),
         ("sdist", _sdist_copytree_ignore()),
@@ -74,10 +76,43 @@ def test_package_copytree_filters_exclude_coverage_artifacts(tmp_path: pathlib.P
         (workspace / "pyproject.toml").write_text('[project]\nname = "probe"\n', encoding="utf-8")
         (workspace / ".coverage").write_text("worker", encoding="utf-8")
         (workspace / ".coverage.worker").write_text("worker", encoding="utf-8")
+        (workspace / "__pycache__").mkdir()
+        (workspace / "__pycache__" / "probe.cpython-314.pyc").write_bytes(b"bytecode")
+        (workspace / "probe.pyc").write_bytes(b"bytecode")
+        (workspace / "probe.pyo").write_bytes(b"bytecode")
+        (workspace / "probe.cpython-314.pyc.12345").write_bytes(b"atomic-temp")
+        (workspace / "probe.cpython-314.pyo.12345").write_bytes(b"atomic-temp")
+        for transient_dir in (
+            ".mypy_cache",
+            ".ruff_cache",
+            ".pytest_cache",
+            ".gitnexus",
+            "node_modules",
+            ".workflows-lib",
+            "gate_artifacts",
+        ):
+            (workspace / transient_dir).mkdir()
+            (workspace / transient_dir / "state.tmp").write_text("transient", encoding="utf-8")
+
         source = tmp_path / f"{label}-source"
         shutil.copytree(workspace, source, ignore=ignore)
         assert not (source / ".coverage").exists()
         assert not (source / ".coverage.worker").exists()
+        assert not (source / "__pycache__").exists()
+        assert not (source / "probe.pyc").exists()
+        assert not (source / "probe.pyo").exists()
+        assert not (source / "probe.cpython-314.pyc.12345").exists()
+        assert not (source / "probe.cpython-314.pyo.12345").exists()
+        for transient_dir in (
+            ".mypy_cache",
+            ".ruff_cache",
+            ".pytest_cache",
+            ".gitnexus",
+            "node_modules",
+            ".workflows-lib",
+            "gate_artifacts",
+        ):
+            assert not (source / transient_dir).exists()
         assert (source / "pyproject.toml").exists()
 
 
