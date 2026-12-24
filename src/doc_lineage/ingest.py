@@ -472,11 +472,26 @@ _FEE_STAFF = re.compile(
     r"\. Afterward, " + _RATE + r"% of invested capital\.",
     re.IGNORECASE,
 )
+_MANAGEMENT_FEE_MENTION = re.compile(r"\bmanagement\s+fees?\b", re.IGNORECASE)
 _STAFF_FEE_BULLETS = ("\uf0b7", "\u2022")
+_STAFF_FEE_BULLET_SPLIT = re.compile(
+    "[" + "".join(re.escape(bullet) for bullet in _STAFF_FEE_BULLETS) + "]"
+)
+
+
+def _staff_fee_candidate_count(text: str) -> int:
+    """Count bullet-delimited segments in ``text`` that mention a management fee."""
+    return sum(
+        1
+        for bullet in _STAFF_FEE_BULLET_SPLIT.split(text)
+        if _MANAGEMENT_FEE_MENTION.search(bullet)
+    )
 
 
 def _staff_fee_bounded_match(text: str) -> re.Match[str] | None:
     """Return the sole staff-memo fee sentence when bullet boundaries match."""
+    if _staff_fee_candidate_count(text) != 1:
+        return None
     matches = list(_FEE_STAFF.finditer(text))
     if len(matches) != 1:
         return None
@@ -524,7 +539,7 @@ def _extract_verified(verified: VerifiedIngest, *, entity_ref: str) -> dict[str,
         # Offline PDF ingest can combine a whole page. Only numbered uppercase
         # headings delimit sections; sentence punctuation and decimals do not.
         for clause in re.split(r" (?=[1-9][0-9]*\. [A-Z][A-Z ]{2,}(?: |$))", segment.text)
-        if re.search(r"\bmanagement\s+fees?\b", clause, re.IGNORECASE)
+        if _MANAGEMENT_FEE_MENTION.search(clause)
     ]
     records: list[dict[str, Any]] = []
     unresolved: list[dict[str, Any]] = []
@@ -538,7 +553,6 @@ def _extract_verified(verified: VerifiedIngest, *, entity_ref: str) -> dict[str,
     else:
         segment, evidence, clause = candidates[0]
         match = _FEE.fullmatch(clause)
-        staff_match = _staff_fee_bounded_match(clause) if match is None else None
         prefix = segment.text[: segment.text.index(clause)].strip()
         value_text = clause
         schedule: list[dict[str, Any]] = []
@@ -559,23 +573,28 @@ def _extract_verified(verified: VerifiedIngest, *, entity_ref: str) -> dict[str,
                 ):
                     if token is not None:
                         schedule.append({"rate": float(token), "basis": basis, "period": period})
-        elif staff_match is not None and evidence["excerpt"] == segment.text:
-            accepted = True
-            value_text = staff_match.group(0)
-            schedule = [
-                {
-                    "rate": float(staff_match.group(1)),
-                    "basis": "capital commitments",
-                    "period": "investment period",
-                },
-                {
-                    "rate": float(staff_match.group(2)),
-                    "basis": "invested capital",
-                    "period": "thereafter",
-                },
-            ]
+        elif _staff_fee_candidate_count(clause) > 1:
+            reason = "multiple_management_fee_candidates"
+        else:
+            staff_match = _staff_fee_bounded_match(clause)
+            if staff_match is not None and evidence["excerpt"] == segment.text:
+                accepted = True
+                value_text = staff_match.group(0)
+                schedule = [
+                    {
+                        "rate": float(staff_match.group(1)),
+                        "basis": "capital commitments",
+                        "period": "investment period",
+                    },
+                    {
+                        "rate": float(staff_match.group(2)),
+                        "basis": "invested capital",
+                        "period": "thereafter",
+                    },
+                ]
         if not accepted:
-            reason = "unsupported_management_fee_clause"
+            if reason is None:
+                reason = "unsupported_management_fee_clause"
         else:
             variable_id = "var:" + sha256_bytes(
                 dump_json(
