@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import subprocess
 import sys
 from datetime import UTC, datetime, timedelta
@@ -26,6 +27,21 @@ pytestmark = pytest.mark.xdist_group(name="gate_summary_repo_tree")
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 _GATE_SUMMARY_PATH = REPO_ROOT / ".github" / "scripts" / "gate_summary.py"
+_PRE_276_OR_FALLBACK = re.compile(
+    r'delivery_seal_reason\s*=\s*delivery_seal_reason\s+or\s+"generated delivery seal job failed"'
+)
+
+
+def _assert_checkout_gate_summary_has_workflows_6003_seal_guard() -> None:
+    """The named CI seal case must use the synced checkout script, not a pre-sync ``or`` fallback."""
+    source = _GATE_SUMMARY_PATH.read_text(encoding="utf-8")
+    assert "if not delivery_seal_required or delivery_seal_valid:" in source, (
+        "checkout gate_summary.py missing Workflows#6003 seal-job override; "
+        "apply Maint 68 delivery from stranske/Workflows#6014"
+    )
+    assert not _PRE_276_OR_FALLBACK.search(
+        source
+    ), "gate_summary.py still uses delivery_seal_reason or ...; see stranske/Workflows#6003"
 
 
 def _load_gate_summary():
@@ -206,6 +222,8 @@ def test_gate_summary_delivery_seal_failure_when_seal_invalid(
     A failed seal job must not be explained by a valid body record's "exact head sealed".
     If the body record also fails validation, keep its specific failure reason.
     """
+    if reason == "generated delivery seal job failed":
+        _assert_checkout_gate_summary_has_workflows_6003_seal_guard()
     outputs = _run_summarize_step(
         tmp_path,
         gate_artifacts_root,
