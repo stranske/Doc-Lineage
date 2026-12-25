@@ -80,10 +80,17 @@ def test_loader_does_not_hide_resource_import_failures(tmp_path, monkeypatch, fa
 def _copy_tree_excluding_transient_files(source: Path, destination: Path) -> None:
     """Copy a checkout tree without transient files.
 
-    A concurrent run may delete ``__pycache__``/``*.pyc`` entries mid-copy,
-    which otherwise makes ``copytree`` raise ``FileNotFoundError``.
+    A concurrent xdist worker may create or rename ``__pycache__`` / ``*.pyc.*``
+    entries mid-copy, which otherwise makes ``copytree`` raise ``FileNotFoundError``.
     """
-    ignore_transient = shutil.ignore_patterns("__pycache__", "*.pyc", "*.pyo", ".coverage*")
+    ignore_transient = shutil.ignore_patterns(
+        "__pycache__",
+        "*.pyc",
+        "*.pyo",
+        "*.pyc.*",
+        "*.pyo.*",
+        ".coverage*",
+    )
     shutil.copytree(source, destination, ignore=ignore_transient)
 
 
@@ -95,6 +102,8 @@ def test_wheel_checkout_copy_excludes_transient_files(tmp_path):
     (source / "__pycache__" / "module.cpython-313.pyc").write_bytes(b"transient")
     (source / "package" / "module.pyc").write_bytes(b"transient")
     (source / "package" / "module.pyo").write_bytes(b"transient")
+    (source / "package" / "module.cpython-314.pyc.12345").write_bytes(b"atomic-temp")
+    (source / "package" / "module.cpython-314.pyo.12345").write_bytes(b"atomic-temp")
     (source / ".coverage").write_text("transient", encoding="utf-8")
     (source / ".coverage.worker-1").write_text("transient", encoding="utf-8")
     (source / "package" / "data.json").write_text("{}", encoding="utf-8")
@@ -107,6 +116,8 @@ def test_wheel_checkout_copy_excludes_transient_files(tmp_path):
     assert not (destination / "__pycache__").exists()
     assert not (destination / "package" / "module.pyc").exists()
     assert not (destination / "package" / "module.pyo").exists()
+    assert not (destination / "package" / "module.cpython-314.pyc.12345").exists()
+    assert not (destination / "package" / "module.cpython-314.pyo.12345").exists()
     assert not (destination / ".coverage").exists()
     assert not (destination / ".coverage.worker-1").exists()
 
