@@ -13,9 +13,10 @@ PR #276 and upstream ``stranske/Workflows#6014`` (commit ``2f87464bbb87``), rege
 onto sync PR #279 (``28995cb3a715``), passed Gate run ``51393024030`` (including
 ``python ci / python 3.14`` job ``158800525646``), and merged in ``36c47fb``.
 
-All deliberate-break and simulated-regeneration probes run against isolated ``tmp_path``
-copies of ``.github/scripts/`` so parallel ``pytest-xdist`` workers never observe
-live repo-tree mutations.
+Simulated-regeneration and pre-#276 probes run against isolated ``tmp_path`` copies of
+``.github/scripts/``. The single live-tree deliberate break holds
+``_exclusive_repo_tree_mutation()`` for its whole mutate/run/restore cycle, and this module is
+pinned to one ``pytest-xdist`` group.
 """
 
 from __future__ import annotations
@@ -43,6 +44,8 @@ _SYNC_DELIVERY_REF = "origin/sync/workflows-delivery"
 _REPO = "stranske/Doc-Lineage"
 _PR_279_HEAD = "28995cb3a71599d80e6fa07c2b8a95621b886be8"
 
+pytestmark = pytest.mark.xdist_group(name="gate_summary_repo_tree")
+
 _PRE_276_OR_FALLBACK = re.compile(
     r'delivery_seal_reason\s*=\s*delivery_seal_reason\s+or\s+"generated delivery seal job failed"'
 )
@@ -59,6 +62,22 @@ _PRE_276_SEAL_FAILURE_BLOCK = """    if _normalize(os.environ.get("DELIVERY_SEAL
         delivery_seal_valid = False
         delivery_seal_reason = delivery_seal_reason or "generated delivery seal job failed"
 """
+_NAMED_CI_SEAL_JOB_PYTEST_IDS = (
+    "tests/workflows/test_gate_summary_sync_pr_279.py::"
+    "test_seal_job_failed_workflow_case_matches_python_ci_matrix",
+    "tests/workflows/test_gate_summary_sync_pr_272.py::"
+    "test_gate_summary_delivery_seal_failure_when_seal_invalid[seal_job_failed]",
+    "tests/workflows/test_gate_summary_sync_pr_272.py::"
+    "test_build_context_failed_seal_job_overrides_exact_head_seal_reason",
+)
+
+
+def _pytest_subprocess_argv(nodeid: str) -> list[str]:
+    """Run a single pytest node in a subprocess (disable xdist when the plugin is installed)."""
+    argv = [sys.executable, "-m", "pytest", nodeid, "-q"]
+    if importlib.util.find_spec("xdist") is not None:
+        argv.extend(["-n", "0"])
+    return argv
 
 
 def _gate_summary_source() -> str:
@@ -361,10 +380,10 @@ def test_workflow_summarize_step_seal_matrix_on_pr_279_snapshot(
     assert outputs["description"] == expected_desc
 
 
-def test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests(
+def test_isolated_pre_276_fallback_reproduces_seal_failure(
     tmp_path: Path, gate_artifacts_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """Isolated deliberate-break: pre-#276 fallback reproduces run 51282052301 without mutating repo.
+    """Pre-#276 fallback reproduces run 51282052301 from an isolated copy without mutating repo.
 
     Running against an isolated copy in ``tmp_path`` avoids racing parallel ``pytest-xdist``
     workers on ``.github/scripts/gate_summary.py``.
@@ -407,6 +426,44 @@ def test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests(
     broken_context = broken_module.build_context()
     assert broken_context.delivery_seal_reason == "exact head sealed"
     assert _gate_summary_source() == original
+
+
+def test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests() -> None:
+    """Acceptance gate: restoring run-51282052301 behaviour must fail the named python-ci tests.
+
+    deliberate-break: test-id=tests/workflows/test_gate_summary_sync_pr_279.py::
+    test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests
+    test-file=tests/workflows/test_gate_summary_sync_pr_279.py
+    break-file=.github/scripts/gate_summary.py
+    """
+    from tests.test_repo_hygiene import _exclusive_repo_tree_mutation
+
+    path = _GATE_SUMMARY_PATH
+    with _exclusive_repo_tree_mutation():
+        original = path.read_text(encoding="utf-8")
+        assert _POST_276_SEAL_FAILURE_BLOCK in original
+        broken = original.replace(_POST_276_SEAL_FAILURE_BLOCK, _PRE_276_SEAL_FAILURE_BLOCK, 1)
+        assert broken != original
+        try:
+            path.write_text(broken, encoding="utf-8")
+            for nodeid in _NAMED_CI_SEAL_JOB_PYTEST_IDS:
+                completed = subprocess.run(
+                    _pytest_subprocess_argv(nodeid),
+                    cwd=REPO_ROOT,
+                    capture_output=True,
+                    text=True,
+                    check=False,
+                )
+                merged = f"{completed.stdout}\n{completed.stderr}"
+                assert completed.returncode != 0, (
+                    f"Expected deliberate break to fail {nodeid}; "
+                    f"stdout:\n{completed.stdout}\nstderr:\n{completed.stderr}"
+                )
+                assert (
+                    "FAILED" in merged
+                ), f"Expected pytest to report FAILED for {nodeid} after deliberate break;\n{merged}"
+        finally:
+            path.write_text(original, encoding="utf-8")
 
 
 def test_pre_276_or_fallback_keeps_exact_head_sealed_reason() -> None:
@@ -485,19 +542,15 @@ def test_sync_pr_279_simulated_regeneration_passes_named_seal_job_regression(
 def test_issue_281_local_preflight_named_python_ci_gate_and_deliberate_break(
     tmp_path: Path, gate_artifacts_root: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """One-shot local acceptance: workflow wiring, live fix, and isolated deliberate break."""
+    """One-shot local acceptance: workflow wiring, live fix, and live-tree deliberate break."""
     live_dir = tmp_path / "live"
     live_dir.mkdir()
     matrix_dir = tmp_path / "matrix"
     matrix_dir.mkdir()
-    break_dir = tmp_path / "break"
-    break_dir.mkdir()
     test_gate_workflow_summarize_step_wires_delivery_seal_and_scripts()
     test_consumer_gate_summary_uses_post_276_seal_job_override(live_dir, monkeypatch)
     test_seal_job_failed_workflow_case_matches_python_ci_matrix(matrix_dir, gate_artifacts_root)
-    test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests(
-        break_dir, gate_artifacts_root, monkeypatch
-    )
+    test_deliberate_break_pre_276_or_fallback_fails_named_ci_seal_job_tests()
     if _sync_delivery_ref_available():
         regen_dir = tmp_path / "regen"
         regen_dir.mkdir()
