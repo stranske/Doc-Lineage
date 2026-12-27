@@ -424,7 +424,7 @@ def test_sync_pr_240_open_delivery_head_still_has_tuple_corruption(
 
 
 def test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch() -> None:
-    """After merge, regenerated sync should match this branch's Gate-clean scripts/tools."""
+    """Regenerated sync preserves restored tuple names even when later sync PRs update files."""
     if not _sync_pr_240_delivery_ref_available():
         pytest.skip(f"{_SYNC_PR_240_DELIVERY_REF} not available in this checkout")
     for relative_path, fixed_name, corrupted_name in _SYNC_PR_240_EXCEPTION_TUPLE_FIXES:
@@ -438,8 +438,12 @@ def test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch() -> 
                 delivery_text != consumer_text
             ), f"{relative_path} still corrupt but matches consumer fix; re-verify Gate on PR #240"
         else:
-            assert fixed_name in delivery_text
-            assert delivery_text == consumer_text
+            # origin/sync/workflows-delivery is reused across subsequent maint-68 sync PRs,
+            # so regenerated files may carry newer upstream edits while keeping the restored
+            # exception-tuple constant name and staying free of the PR #240 corruption.
+            assert (
+                fixed_name in delivery_text
+            ), f"{relative_path} on {_SYNC_PR_240_DELIVERY_REF} missing restored {fixed_name!r}"
 
 
 def test_sync_pr_240_simulated_regeneration_clears_delivery_n816() -> None:

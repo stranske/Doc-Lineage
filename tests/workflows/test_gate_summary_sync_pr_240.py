@@ -156,3 +156,42 @@ def test_after_merge_sync_pr_240_regenerated_gate_summary_preflight(
     result = summarize(context)
     assert result.state == "success"
     assert result.description == "All Gate checks succeeded."
+
+
+def test_sync_pr_240_regeneration_target_allows_non_corrupt_upstream_sync_updates(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Later maint-68 sync PRs may update synced scripts while keeping restored tuple names."""
+    from tests import test_repo_hygiene
+
+    def fake_git_show_text(ref: str, relative_path: str) -> str:
+        assert ref == test_repo_hygiene._SYNC_PR_240_DELIVERY_REF
+        text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+        if relative_path == "scripts/runner_lib/core.py":
+            return text + "\n# Upstream sync update keeping _RECORD_DECODE_ERRORS intact.\n"
+        return text
+
+    monkeypatch.setattr(test_repo_hygiene, "_sync_pr_240_delivery_ref_available", lambda: True)
+    monkeypatch.setattr(test_repo_hygiene, "_git_show_text", fake_git_show_text)
+
+    test_repo_hygiene.test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch()
+
+
+def test_sync_pr_240_regeneration_target_rejects_missing_restored_tuple_name(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regenerated delivery files must still retain the restored exception-tuple constant name."""
+    from tests import test_repo_hygiene
+
+    def fake_git_show_text(ref: str, relative_path: str) -> str:
+        assert ref == test_repo_hygiene._SYNC_PR_240_DELIVERY_REF
+        text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+        if relative_path == "scripts/runner_lib/core.py":
+            return text.replace("_RECORD_DECODE_ERRORS", "_RENAMED_DECODE_ERRORS")
+        return text
+
+    monkeypatch.setattr(test_repo_hygiene, "_sync_pr_240_delivery_ref_available", lambda: True)
+    monkeypatch.setattr(test_repo_hygiene, "_git_show_text", fake_git_show_text)
+
+    with pytest.raises(AssertionError, match="_RECORD_DECODE_ERRORS"):
+        test_repo_hygiene.test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch()
