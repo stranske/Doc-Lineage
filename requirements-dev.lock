@@ -13,7 +13,9 @@ charset-normalizer==3.5.1
 click==8.3.1
     # via black
 coverage==7.18.0
-    # via pytest-cov
+    # via
+    #   -c (workspace)
+    #   pytest-cov
 iniconfig==2.3.0
     # via pytest
 jsonschema==4.26.0
