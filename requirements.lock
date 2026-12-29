@@ -181,11 +181,10 @@ truststore==0.10.5
     #   edgartools
     #   httpcore2
     #   httpx2
-types-jsonschema==4.26.0.20261006
+types-jsonschema==4.26.0.20261224
     # via doc-lineage (pyproject.toml)
 typing-extensions==4.16.0
     # via
-    #   anyio
     #   mypy
     #   pydantic
     #   pydantic-core
