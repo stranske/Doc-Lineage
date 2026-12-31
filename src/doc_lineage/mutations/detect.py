@@ -38,9 +38,13 @@ def detect_change_classes(
     pairs = align_sections(before_doc, after_doc)
     classes: list[str] = []
     for pair in pairs:
+        if pair.pairing_method != "section_id":
+            continue
         if pair.left is None or pair.right is None:
             continue
         if pair.left.text == pair.right.text:
+            continue
+        if pair.manual_review_reason == "section_title_mismatch":
             continue
         if GATE_PROVISION_SECTION_RE.match(pair.left.text):
             classes.append("gate_provision_change")

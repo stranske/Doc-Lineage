@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import json
 from pathlib import Path
 
@@ -29,6 +30,14 @@ def test_gate_provision_change_detected() -> None:
     before, after = _load_pair("management_fee_bump")
     classes = detect_change_classes(before, after)
     assert "gate_provision_change" in classes
+
+
+def test_title_mismatch_pair_is_not_a_gate_change() -> None:
+    before, _ = _load_pair("management_fee_bump")
+    after = copy.deepcopy(before)
+    segment = after["segments"][1]
+    segment["text"] = segment["text"].replace("MANAGEMENT FEE", "CARRIED INTEREST", 1)
+    assert detect_change_classes(before, after) == ()
 
 
 def _assert_complete(manifest_ids: set[str], catalog_ids: set[str]) -> None:

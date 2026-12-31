@@ -291,6 +291,18 @@ def main(argv: Sequence[str] | None = None) -> int:
                 published = args.store.expanduser() / f"{comparison_id}.json"
                 record = json.loads(published.read_bytes())
                 _warn_section_comparison("pair-sections", record)
+                title_mismatch_count = sum(
+                    1
+                    for decision in record["decisions"]
+                    if decision.get("manual_review_reason") == "section_title_mismatch"
+                )
+                if title_mismatch_count:
+                    print(
+                        f"doc-lineage pair-sections: warning: {title_mismatch_count} "
+                        "same-number section pair(s) have mismatched titles and require "
+                        "manual review",
+                        file=sys.stderr,
+                    )
             else:
                 record = load_section_comparison(
                     args.comparison_id,
@@ -314,6 +326,19 @@ def main(argv: Sequence[str] | None = None) -> int:
                 published = args.store.expanduser() / f"{comparison_id}.json"
                 record = json.loads(published.read_bytes())
                 _warn_section_comparison("classify-sections", record)
+                title_mismatch_count = sum(
+                    1
+                    for row in record["unresolved"]
+                    if row.get("section_title_mismatch")
+                    or row.get("reason") == "section_title_mismatch"
+                )
+                if title_mismatch_count:
+                    print(
+                        f"doc-lineage classify-sections: warning: {title_mismatch_count} "
+                        "same-number section pair(s) have mismatched titles and were left "
+                        "unresolved",
+                        file=sys.stderr,
+                    )
             else:
                 record = load_classified_section_comparison(
                     args.comparison_id,
