@@ -226,6 +226,30 @@ def test_non_finite_threshold_fails_closed_to_manual_review() -> None:
     assert pair.pairing_method == "manual_review"
 
 
+@pytest.mark.parametrize("right_title", ["management   fee", "Management Fee"])
+def test_title_equivalent_after_normalization_pairs_by_section_id(right_title: str) -> None:
+    left = Section(
+        section_id="1",
+        title="MANAGEMENT FEE",
+        header_confidence=1.0,
+        segment_ids=("seg-1",),
+        text="1. MANAGEMENT FEE body",
+    )
+    right = Section(
+        section_id="1",
+        title=right_title,
+        header_confidence=1.0,
+        segment_ids=("seg-2",),
+        text="1. MANAGEMENT FEE body",
+    )
+    (pair,) = align_sections(
+        DocumentSections(source_sha256="left", sections=(left,)),
+        DocumentSections(source_sha256="right", sections=(right,)),
+    )
+    assert pair.pairing_method == "section_id"
+    assert pair.manual_review_reason is None
+
+
 def test_duplicate_section_ids_emit_manual_review_pairs() -> None:
     duplicate_left = (
         Section(
