@@ -3,14 +3,12 @@
 from __future__ import annotations
 
 import json
-import re
 from collections.abc import Iterable, Mapping
 from pathlib import Path
 
-from doc_lineage.identity import sha256_bytes
+from doc_lineage.identity import CANONICAL_ENTITY_REF_PATTERN, sha256_bytes
 
 FACT_KEY_MAP_FILENAME = "fact_key_map.json"
-_ENTITY_REF = re.compile(r"[a-z0-9_]+:[a-z0-9][a-z0-9_.:-]*")
 
 
 def build_fact_key_map(records: Iterable[Mapping[str, object]]) -> dict[str, dict[str, str]]:
@@ -31,7 +29,7 @@ def build_fact_key_map(records: Iterable[Mapping[str, object]]) -> dict[str, dic
             if not isinstance(value, str) or not value.strip():
                 raise ValueError(f"{name} must be a non-empty string")
             fields[name] = value
-        if not _ENTITY_REF.fullmatch(fields["entity_ref"]):
+        if not CANONICAL_ENTITY_REF_PATTERN.fullmatch(fields["entity_ref"]):
             raise ValueError("entity_ref must be a canonical entity ID")
         variable_id = fields.pop("variable_id")
         if "period" in record:

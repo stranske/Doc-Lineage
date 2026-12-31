@@ -7,7 +7,6 @@ who rewrites an entire ingest run. The original document is always required.
 from __future__ import annotations
 
 import json
-import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
@@ -17,7 +16,7 @@ from referencing import Registry, Resource
 
 from doc_lineage.adapters import DOCLING_BACKEND, OFFLINE_BACKEND
 from doc_lineage.adapters.docling_segmenter import MAX_INGEST_BYTES, read_bounded_bytes
-from doc_lineage.identity import sha256_bytes
+from doc_lineage.identity import CANONICAL_ENTITY_REF_PATTERN, sha256_bytes
 from doc_lineage.ingest import (
     MANIFEST_FILENAME,
     ORIGINAL_FILENAME,
@@ -185,9 +184,7 @@ def load_ingest(ingest_dir: Path, source: Path) -> VerifiedIngest:
 
 
 def validate_entity(entity_ref: str) -> None:
-    if not re.fullmatch(
-        r"(?:manager|fund|pension|provider|person|strategy):[a-z0-9][a-z0-9_.:-]*", entity_ref
-    ):
+    if not CANONICAL_ENTITY_REF_PATTERN.fullmatch(entity_ref):
         raise ValueError("entity_ref must be a canonical entity ID with a supported entity type")
 
 

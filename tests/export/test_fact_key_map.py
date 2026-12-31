@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from doc_lineage.export.fact_key_map import build_fact_key_map
+from doc_lineage.identity import CANONICAL_ENTITY_TYPES
 
 FIXTURE = Path(__file__).parents[1] / "fixtures" / "fact_key_map" / "tracked_variables.json"
 
@@ -59,6 +60,26 @@ def test_duplicate_ids_cannot_overwrite_a_different_join():
 def test_invalid_input(records, message):
     with pytest.raises(ValueError, match=message):
         build_fact_key_map(records)
+
+
+def test_rejects_unsupported_entity_type():
+    record = json.loads(FIXTURE.read_text(encoding="utf-8"))[0]
+    record["entity_ref"] = "vendor:alpha"
+    with pytest.raises(ValueError, match="entity_ref"):
+        build_fact_key_map([record])
+
+
+@pytest.mark.parametrize("entity_type", CANONICAL_ENTITY_TYPES)
+def test_accepts_all_canonical_entity_types(entity_type):
+    record = json.loads(FIXTURE.read_text(encoding="utf-8"))[0]
+    record["entity_ref"] = f"{entity_type}:alpha"
+    record["period"] = "2026-Q1"
+    mapping = build_fact_key_map([record])
+    assert mapping[record["variable_id"]] == {
+        "ontology_key": record["ontology_key"],
+        "entity_ref": f"{entity_type}:alpha",
+        "period": "2026-Q1",
+    }
 
 
 def test_optional_period_and_canonical_entity():
