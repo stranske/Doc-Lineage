@@ -18,7 +18,10 @@ ontology keys alone must not conflate different managers or reporting periods.
 No ontology aliases or display names are substituted.
 
 Every input row must declare `tracked-variable/v1` and provide all three identity
-fields. Empty inputs, malformed identities, and duplicate variable IDs carrying
+fields. `entity_ref` must use one of the six accepted entity types:
+`manager`, `fund`, `pension`, `provider`, `person`, and `strategy`, followed by
+a colon and the canonical normalized identity (same closed vocabulary as the
+identity contract). Empty inputs, malformed identities, and duplicate variable IDs carrying
 different mappings fail before creating output. Identical repeated mappings are
 deduplicated. Output ordering and hashes are deterministic.
 

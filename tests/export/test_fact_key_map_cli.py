@@ -35,7 +35,17 @@ def test_cli_publishes_manifest_and_real_mapping(tmp_path, capsys):
 
 
 @pytest.mark.parametrize(
-    "payload", ["not json", "{}", "[]", '[{"schema_version":"tracked-variable/v1"}]']
+    "payload",
+    [
+        "not json",
+        "{}",
+        "[]",
+        '[{"schema_version":"tracked-variable/v1"}]',
+        (
+            '[{"schema_version":"tracked-variable/v1","variable_id":"v1",'
+            '"ontology_key":"k","entity_ref":"vendor:alpha"}]'
+        ),
+    ],
 )
 def test_invalid_input_publishes_nothing(tmp_path, capsys, payload):
     source = tmp_path / "input.json"

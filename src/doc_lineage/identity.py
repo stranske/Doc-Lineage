@@ -10,6 +10,18 @@ from pathlib import Path
 NUMERIC_PREFIX_PATTERN = re.compile(r"^(?P<prefix>\d+)[\-_.](?P<rest>.+)$")
 YEAR_PATTERN = re.compile(r"^\d{4}$")
 
+CANONICAL_ENTITY_TYPES = (
+    "manager",
+    "fund",
+    "pension",
+    "provider",
+    "person",
+    "strategy",
+)
+CANONICAL_ENTITY_REF_PATTERN = re.compile(
+    rf"(?:{'|'.join(CANONICAL_ENTITY_TYPES)}):[a-z0-9][a-z0-9_.:-]*"
+)
+
 
 @dataclass(frozen=True)
 class DocumentIdentity:
