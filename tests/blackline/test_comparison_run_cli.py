@@ -223,11 +223,16 @@ def test_independent_ingest_compare_lookup_replay(runs: tuple[Path, Path], tmp_p
     store = tmp_path / "store"
     result = cli("pair-sections", left, right, "--store", store, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
     cid = result.stdout.strip()
     assert re.fullmatch(r"cmp_[0-9a-f]{32}", cid)
     artifact = store / f"{cid}.json"
     raw = artifact.read_bytes()
     record = json.loads(raw)
+    assert record["coverage"] == {
+        "original": {"status": "complete", "unreadable_pages": []},
+        "modified": {"status": "complete", "unreadable_pages": []},
+    }
     trees = []
     for role, run in [("original", left), ("modified", right)]:
         payload_bytes = (run / "segments.json").read_bytes()
@@ -275,8 +280,10 @@ def test_partial_ingest_gap_pair_sections_lookup_replay(tmp_path: Path) -> None:
     left, right = make_partial_gap_runs(tmp_path)
     left_segments = json.loads((left / "segments.json").read_bytes())["segments"]
     right_segments = json.loads((right / "segments.json").read_bytes())["segments"]
-    _, left_tree, _ = load_section_ingest(left)
-    _, right_tree, _ = load_section_ingest(right)
+    _, left_tree, _, left_coverage = load_section_ingest(left)
+    _, right_tree, _, right_coverage = load_section_ingest(right)
+    assert left_coverage == {"status": "partial", "unreadable_pages": [2]}
+    assert right_coverage == {"status": "partial", "unreadable_pages": [2]}
 
     fees_left = _section_by_id(left_tree, "1")
     term_left = _section_by_id(left_tree, "2")
@@ -292,8 +299,14 @@ def test_partial_ingest_gap_pair_sections_lookup_replay(tmp_path: Path) -> None:
     store = tmp_path / "store"
     result = cli("pair-sections", left, right, "--store", store, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
+    assert "original run has partial ingest coverage with unreadable page(s) 2" in result.stderr
+    assert "modified run has partial ingest coverage with unreadable page(s) 2" in result.stderr
     cid = result.stdout.strip()
     record = json.loads((store / f"{cid}.json").read_bytes())
+    assert record["coverage"] == {
+        "original": {"status": "partial", "unreadable_pages": [2]},
+        "modified": {"status": "partial", "unreadable_pages": [2]},
+    }
 
     relocated = tmp_path / "moved"
     relocated.mkdir()
@@ -301,8 +314,10 @@ def test_partial_ingest_gap_pair_sections_lookup_replay(tmp_path: Path) -> None:
         shutil.move(str(directory), relocated / directory.name)
     assert load_section_comparison(cid, store=relocated / "store") == record
 
-    _, left_reload, _ = load_section_ingest(relocated / "before")
-    _, right_reload, _ = load_section_ingest(relocated / "after")
+    _, left_reload, _, left_reload_coverage = load_section_ingest(relocated / "before")
+    _, right_reload, _, right_reload_coverage = load_section_ingest(relocated / "after")
+    assert left_reload_coverage == {"status": "partial", "unreadable_pages": [2]}
+    assert right_reload_coverage == {"status": "partial", "unreadable_pages": [2]}
     assert _section_by_id(left_reload, "1").segment_ids == (left_segments[0]["segment_id"],)
     assert _section_by_id(right_reload, "2").segment_ids == (right_segments[1]["segment_id"],)
     assert sorted(_evidence_locator_pages(relocated / "before")) == [0, 2]
@@ -311,6 +326,78 @@ def test_partial_ingest_gap_pair_sections_lookup_replay(tmp_path: Path) -> None:
     apply_hash_consistent_malformation(relocated / "before", "shifted_locator")
     with pytest.raises(ValueError, match="^segment/evidence provenance mismatch$"):
         load_section_comparison(cid, store=relocated / "store")
+
+
+def test_pair_sections_records_and_warns_on_unreadable_pages(tmp_path: Path) -> None:
+    from doc_lineage.blackline import _canonical_bytes
+
+    runs_root = tmp_path / "runs"
+    runs_root.mkdir()
+    before_pdf = runs_root / "before.pdf"
+    pdf = canvas.Canvas(str(before_pdf), invariant=1)
+    pdf.drawString(72, 720, "1. FEES")
+    pdf.drawString(72, 700, "The management fee is two percent.")
+    pdf.showPage()
+    pdf.drawString(72, 720, "2. KEY PERSON")
+    pdf.drawString(72, 700, "Key person terms apply.")
+    pdf.showPage()
+    pdf.save()
+
+    after_pdf = runs_root / "after.pdf"
+    pdf = canvas.Canvas(str(after_pdf), invariant=1)
+    pdf.drawString(72, 720, "1. FEES")
+    pdf.drawString(72, 700, "The management fee is two percent.")
+    pdf.showPage()
+    pdf.showPage()  # page 2: unreadable on modified side only
+    pdf.save()
+
+    for name, source in [("before", before_pdf), ("after", after_pdf)]:
+        ingested = cli(
+            "ingest", source, "--output", runs_root / name, "--no-docling", "--no-ocr", cwd=tmp_path
+        )
+        assert ingested.returncode == 0, ingested.stderr
+        source.unlink()
+
+    left, right = runs_root / "before", runs_root / "after"
+    store = tmp_path / "store"
+    result = cli("pair-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "modified run has partial ingest coverage with unreadable page(s) 2" in result.stderr
+    assert "original" not in result.stderr
+    cid = result.stdout.strip()
+
+    replay = cli("lookup-section-pairing", cid, "--store", store, cwd=tmp_path)
+    assert replay.returncode == 0, replay.stderr
+    record = json.loads(replay.stdout)
+    assert record["schema_version"] == "section-pairing-comparison/v2"
+    assert record["coverage"] == {
+        "original": {"status": "complete", "unreadable_pages": []},
+        "modified": {"status": "partial", "unreadable_pages": [2]},
+    }
+
+    # Changing recorded coverage and recomputing record_sha256 must fail lookup.
+    artifact = store / f"{cid}.json"
+    tampered = json.loads(artifact.read_bytes())
+    tampered["coverage"]["modified"] = {"status": "complete", "unreadable_pages": []}
+    tampered.pop("record_sha256")
+    tampered["record_sha256"] = sha256_bytes(_canonical_bytes(tampered))
+    artifact.write_bytes(_canonical_bytes(tampered))
+    snapshot = {p.name: p.read_bytes() for p in store.iterdir()}
+    failed = cli("lookup-section-pairing", cid, "--store", store, cwd=tmp_path)
+    assert failed.returncode == 1
+    assert failed.stdout == ""
+    assert "comparison coverage tamper" in failed.stderr
+    assert {p.name: p.read_bytes() for p in store.iterdir()} == snapshot
+
+    # Retired v1 schema records are rejected explicitly.
+    retired = json.loads(_canonical_bytes(record))
+    retired.pop("record_sha256")
+    retired.pop("coverage")
+    retired["schema_version"] = "section-pairing-comparison/v1"
+    retired["record_sha256"] = sha256_bytes(_canonical_bytes(retired))
+    artifact.write_bytes(_canonical_bytes(retired))
+    with pytest.raises(ValueError, match="section-pairing-comparison/v1 is retired"):
+        load_section_comparison(cid, store=store)
 
 
 @pytest.mark.parametrize(

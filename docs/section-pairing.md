@@ -41,9 +41,12 @@ python -m doc_lineage.cli lookup-classified-sections cmp_<32 lowercase hex> \
 
 `--no-docling --no-ocr` selects the standard offline text path. Pairing and
 lookup load persisted bytes only; they never invoke OCR, converters, Office,
-native helpers, model downloads, or a service. Partial text coverage remains
-recorded in the bound segments artifact; pairing does not certify complete PDF
-coverage. Pages and section recognition retain the ingest backend's limits.
+native helpers, model downloads, or a service. Partial text coverage from each
+bound segments artifact is carried into both comparison records as `coverage`
+(`original` and `modified` entries with `status` and one-based
+`unreadable_pages`), revalidated on lookup, and warned on stderr by
+`pair-sections` and `classify-sections` (exit code and stdout are unchanged).
+Pages and section recognition retain the ingest backend's limits.
 
 The Python API is `create_section_comparison` / `load_section_comparison` and
 `create_classified_section_comparison` / `load_classified_section_comparison` in
@@ -51,10 +54,41 @@ The Python API is `create_section_comparison` / `load_section_comparison` and
 validated record and has no write operation. Supplying one asserted run requires
 supplying both. Threshold must be finite and within [0, 1]. Omitted lookup
 threshold reuses the recorded threshold. Classified records use
-`section-classified-comparison/v1`, bind catalog SHA-256 digests, and fail lookup
-when classifications or unresolved rows do not replay. Alignment-only
-`section-pairing-comparison/v1` records are rejected by classified lookup and
-vice versa.
+`section-classified-comparison/v2` with classification engine
+`segment-classify/v2`, bind catalog SHA-256 digests, and fail lookup when
+classifications, unresolved rows, unassigned diagnostics, or coverage do not
+replay. Alignment-only `section-pairing-comparison/v2` records are rejected by
+classified lookup and vice versa.
+
+## Unreadable-page coverage rules
+
+Both comparison schemas record per-side coverage under `coverage`:
+
+```json
+{
+  "original": {"status": "complete", "unreadable_pages": []},
+  "modified": {"status": "partial", "unreadable_pages": [2]}
+}
+```
+
+- **Warnings and replay.** Partial documents are still published. `pair-sections`
+  and `classify-sections` emit a stderr warning naming each partial side
+  (`original` or `modified`) and its one-based `unreadable_pages`. Complete
+  coverage emits no coverage warning. Lookup replays coverage from both bound
+  `segments.json` files and fails if the recorded `coverage` block was altered.
+- **One-sided rows (`classify-sections`).** A section present on only one side
+  becomes unresolved with `reason: "incomplete_ingest_coverage"` whenever the
+  side lacking the section has any unreadable pages (preventing false
+  `UNKNOWN_ABSENCE` or `NEW` classifications across an unread page).
+- **Two-sided changed rows (`classify-sections`).** A paired section whose
+  classification is not `VERBATIM` becomes unresolved with
+  `reason: "incomplete_ingest_coverage"` only when the two sides'
+  `unreadable_pages` sets differ and a differing unread page falls inside or
+  directly after that section's one-based page span (`min_page <= page <=
+  max_page + 1`) on either side.
+- **Identical gaps on both sides.** When `original` and `modified` share the
+  exact same `unreadable_pages` set, two-sided rows keep their classifications
+  while the gap is still recorded in `coverage` and warned on stderr.
 
 ## Section heading grammar (`section-id/v3`)
 
@@ -102,7 +136,7 @@ zero (exit code and stdout are unchanged).
 
 ## Local identity and artifact
 
-`section-pairing-comparison/v1` is a **repo-owned** envelope, independent of the
+`section-pairing-comparison/v2` is a **repo-owned** envelope, independent of the
 shared fleet run/manifest schemas. It contains:
 
 - `comparison_id`: random `cmp_<32 lowercase hex>`, sharing the opaque ID syntax
@@ -116,7 +150,9 @@ shared fleet run/manifest schemas. It contains:
 - `identity_sha256`: SHA-256 of canonical identity JSON; `decisions`: existing
   `lineage-edges/v1` pairing records; `runs`: store-relative input locators;
   `unassigned`: per-side (`original`, `modified`) `unassigned_char_count` and
-  `unassigned_segment_ids` (see *Section heading grammar* above).
+  `unassigned_segment_ids` (see *Section heading grammar* above);
+  `coverage`: per-side (`original`, `modified`) `status` and one-based
+  `unreadable_pages` (see *Unreadable-page coverage rules* above).
 - `record_sha256`: SHA-256 of the canonical record excluding this field.
   Canonical JSON uses sorted keys, compact separators, no NaN, UTF-8 and a
   trailing newline (Python `json.dumps` default ASCII escaping).
@@ -179,13 +215,17 @@ rewriting every local record and checksum. These are trusted local records, not
 signed attestations. A future engine change needs explicit version/migration
 policy; a replay decision mismatch fails rather than silently rewriting history.
 
-**Retired pairing engines are rejected.** `section-id/v1` recognized only
-segment-start headers; `section-id/v2` paired on section number even when titles
-disagreed. Their stored decisions cannot be reproduced by v3 replay. Lookup of a
-record whose engine is retired raises `ValueError` naming that engine (CLI exit
-1) before any replay; any other unknown engine is rejected the same way. There
-is no in-place migration: run `pair-sections` or `classify-sections` again on the
-retained ingest runs to create a new v3 comparison ID.
+**Retired schemas and engines are rejected.** `section-id/v1` recognized only
+segment-start headers, so its decisions cannot be reproduced by v3 replay;
+`section-id/v2` paired on section number even when titles disagreed.
+`section-pairing-comparison/v1`, `section-classified-comparison/v1`, and
+`segment-classify/v1` predate persisted `coverage` fields and unreadable-page
+classification rules. Lookup of a record carrying any of those retired versions
+or engines raises `ValueError` naming the retired schema or engine (CLI exit 1)
+before any replay; any other unknown schema or engine is rejected the same way.
+There is no in-place migration: run `pair-sections` or `classify-sections` again
+on the retained ingest runs to create a new v3 comparison ID with current schema
+versions.
 
 ### Local filesystem capability boundary
 

@@ -9,6 +9,7 @@ import os
 import sys
 from collections.abc import Sequence
 from pathlib import Path
+from typing import Any
 
 from jsonschema import ValidationError
 
@@ -257,6 +258,26 @@ def _run_harvest_edgar(args: argparse.Namespace) -> int:
     return 0
 
 
+def _warn_section_comparison(command: str, record: dict[str, Any]) -> None:
+    for role, diagnostics in record["unassigned"].items():
+        if diagnostics["unassigned_char_count"] > 0:
+            print(
+                f"doc-lineage {command}: warning: {role} run has "
+                f"{diagnostics['unassigned_char_count']} unassigned character(s) "
+                f"outside any numbered section in segment(s) "
+                f"{', '.join(diagnostics['unassigned_segment_ids'])}",
+                file=sys.stderr,
+            )
+    for role, coverage in record["coverage"].items():
+        if coverage["status"] != "complete" or coverage["unreadable_pages"]:
+            pages = ", ".join(str(page) for page in coverage["unreadable_pages"])
+            print(
+                f"doc-lineage {command}: warning: {role} run has partial ingest coverage "
+                f"with unreadable page(s) {pages}",
+                file=sys.stderr,
+            )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
     if args.command in {"pair-sections", "lookup-section-pairing"}:
@@ -269,15 +290,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 # The record was validated and published by create_section_comparison.
                 published = args.store.expanduser() / f"{comparison_id}.json"
                 record = json.loads(published.read_bytes())
-                for role, diagnostics in record["unassigned"].items():
-                    if diagnostics["unassigned_char_count"] > 0:
-                        print(
-                            f"doc-lineage pair-sections: warning: {role} run has "
-                            f"{diagnostics['unassigned_char_count']} unassigned character(s) "
-                            f"outside any numbered section in segment(s) "
-                            f"{', '.join(diagnostics['unassigned_segment_ids'])}",
-                            file=sys.stderr,
-                        )
+                _warn_section_comparison("pair-sections", record)
                 title_mismatch_count = sum(
                     1
                     for decision in record["decisions"]
@@ -312,15 +325,7 @@ def main(argv: Sequence[str] | None = None) -> int:
                 print(comparison_id)
                 published = args.store.expanduser() / f"{comparison_id}.json"
                 record = json.loads(published.read_bytes())
-                for role, diagnostics in record["unassigned"].items():
-                    if diagnostics["unassigned_char_count"] > 0:
-                        print(
-                            f"doc-lineage classify-sections: warning: {role} run has "
-                            f"{diagnostics['unassigned_char_count']} unassigned character(s) "
-                            f"outside any numbered section in segment(s) "
-                            f"{', '.join(diagnostics['unassigned_segment_ids'])}",
-                            file=sys.stderr,
-                        )
+                _warn_section_comparison("classify-sections", record)
                 title_mismatch_count = sum(
                     1
                     for row in record["unresolved"]

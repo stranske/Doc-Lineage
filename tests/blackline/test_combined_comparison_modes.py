@@ -45,7 +45,7 @@ def test_combined_cli_keeps_both_comparison_schemas(tmp_path, capsys):
     assert blackline.load_comparison_record(docx_id, store=store).original_path == original
     assert main(["lookup-section-pairing", pdf_id, "--store", str(store)]) == 0
     replay = json.loads(capsys.readouterr().out)
-    assert replay["schema_version"] == "section-pairing-comparison/v1"
+    assert replay["schema_version"] == "section-pairing-comparison/v2"
     assert replay["decisions"], "PDF_PAIRING_DECISIONS_SURVIVE_INTEGRATION"
     assert (
         main(["lookup-section-pairing", docx_id, "--store", str(store)]) == 1

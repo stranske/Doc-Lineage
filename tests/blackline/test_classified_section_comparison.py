@@ -188,10 +188,16 @@ def test_partial_ingest_gap_classify_lookup_replay(tmp_path: Path) -> None:
     store = tmp_path / "store"
     result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
+    assert "original run has partial ingest coverage with unreadable page(s) 2" in result.stderr
+    assert "modified run has partial ingest coverage with unreadable page(s) 2" in result.stderr
     cid = result.stdout.strip()
     artifact = store / f"{cid}.json"
     raw = artifact.read_bytes()
     record = json.loads(raw)
+    assert record["coverage"] == {
+        "original": {"status": "partial", "unreadable_pages": [2]},
+        "modified": {"status": "partial", "unreadable_pages": [2]},
+    }
 
     fees = _row_by_section(record, "1")
     assert fees["left_segment_ids"] == [left_segments[0]["segment_id"]]
@@ -261,8 +267,8 @@ def test_renumbered_clause_is_not_classified(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "mismatched titles" in result.stderr
     cid = result.stdout.strip()
-    _, left_doc, left_segments = load_section_ingest(left)
-    _, right_doc, right_segments = load_section_ingest(right)
+    _, left_doc, left_segments, _ = load_section_ingest(left)
+    _, right_doc, right_segments, _ = load_section_ingest(right)
     left_titles = {section.section_id: section.title for section in left_doc.sections}
     right_titles = {section.section_id: section.title for section in right_doc.sections}
 
@@ -321,13 +327,18 @@ def test_independent_classify_lookup_replay(
     store = tmp_path / "store"
     result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
     assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
     cid = result.stdout.strip()
     assert re.fullmatch(r"cmp_[0-9a-f]{32}", cid)
     artifact = store / f"{cid}.json"
     raw = artifact.read_bytes()
     record = json.loads(raw)
-    assert record["schema_version"] == "section-classified-comparison/v1"
-    assert record["identity"]["options"]["classification_engine"] == "segment-classify/v1"
+    assert record["schema_version"] == "section-classified-comparison/v2"
+    assert record["identity"]["options"]["classification_engine"] == "segment-classify/v2"
+    assert record["coverage"] == {
+        "original": {"status": "complete", "unreadable_pages": []},
+        "modified": {"status": "complete", "unreadable_pages": []},
+    }
     assert record["identity"]["catalogs"]["segment_classes_sha256"]
     classes = load_class_catalog()
     tiers = load_tier_catalog()
@@ -584,3 +595,147 @@ def test_pairing_loader_rejects_classified_schema(
     result = cli("lookup-section-pairing", cid, "--store", store, cwd=tmp_path)
     assert result.returncode == 1
     assert "schema" in result.stderr.lower() or "tamper" in result.stderr.lower()
+
+
+def _make_revised_side_unread_page_runs(root: Path) -> tuple[Path, Path]:
+    """Build real PDFs where only the revised side has an unreadable page 2."""
+    root.mkdir(parents=True, exist_ok=True)
+    before_pdf = root / "before.pdf"
+    pdf = canvas.Canvas(str(before_pdf), invariant=1)
+    pdf.drawString(72, 720, "1. FEES")
+    pdf.drawString(72, 700, "The management fee is two percent during the commitment period.")
+    pdf.showPage()
+    pdf.drawString(72, 720, "Thereafter the fee drops to one percent of invested capital.")
+    pdf.drawString(72, 700, "2. KEY PERSON")
+    pdf.drawString(72, 680, "A key person event suspends the commitment period.")
+    pdf.showPage()
+    pdf.drawString(72, 720, "3. TERM")
+    pdf.drawString(72, 700, "The term of the partnership is ten years.")
+    pdf.showPage()
+    pdf.drawString(72, 720, "4. NOTICE")
+    pdf.drawString(72, 700, "Notices shall be delivered in writing to the partnership.")
+    pdf.showPage()
+    pdf.save()
+
+    after_pdf = root / "after.pdf"
+    pdf = canvas.Canvas(str(after_pdf), invariant=1)
+    pdf.drawString(72, 720, "1. FEES")
+    pdf.drawString(72, 700, "The management fee is two percent during the commitment period.")
+    pdf.showPage()
+    pdf.showPage()  # page 2: no text layer -> unreadable on revised side only
+    pdf.drawString(72, 720, "3. TERM")
+    pdf.drawString(72, 700, "The term of the partnership is ten years.")
+    pdf.showPage()
+    pdf.drawString(72, 720, "4. NOTICE")
+    pdf.drawString(72, 700, "Notices shall be delivered electronically by certified email.")
+    pdf.drawString(72, 680, "5. TAXES")
+    pdf.drawString(72, 660, "Taxes shall be borne by each limited partner.")
+    pdf.showPage()
+    pdf.save()
+
+    for name, source in [("before", before_pdf), ("after", after_pdf)]:
+        result = cli(
+            "ingest", source, "--output", root / name, "--no-docling", "--no-ocr", cwd=root
+        )
+        assert result.returncode == 0, result.stderr
+        source.unlink()
+
+    before_seg = json.loads((root / "before" / "segments.json").read_bytes())
+    after_seg = json.loads((root / "after" / "segments.json").read_bytes())
+    assert before_seg["coverage"]["status"] == "complete"
+    assert before_seg["unreadable_pages"] == []
+    assert after_seg["coverage"]["status"] == "partial"
+    assert after_seg["unreadable_pages"] == [2]
+    return root / "before", root / "after"
+
+
+def test_unread_page_leaves_affected_rows_unresolved(tmp_path: Path) -> None:
+    left, right = _make_revised_side_unread_page_runs(tmp_path / "runs")
+    store = tmp_path / "store"
+    expected_coverage = {
+        "original": {"status": "complete", "unreadable_pages": []},
+        "modified": {"status": "partial", "unreadable_pages": [2]},
+    }
+
+    pair_result = cli("pair-sections", left, right, "--store", store, cwd=tmp_path)
+    assert pair_result.returncode == 0, pair_result.stderr
+    assert "modified" in pair_result.stderr and "2" in pair_result.stderr
+    assert "original" not in pair_result.stderr
+    pair_id = pair_result.stdout.strip()
+    pair_lookup = cli("lookup-section-pairing", pair_id, "--store", store, cwd=tmp_path)
+    assert pair_lookup.returncode == 0, pair_lookup.stderr
+    pair_record = json.loads(pair_lookup.stdout)
+    assert pair_record["coverage"] == expected_coverage
+
+    classify_result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
+    assert classify_result.returncode == 0, classify_result.stderr
+    assert "modified" in classify_result.stderr and "2" in classify_result.stderr
+    assert "original" not in classify_result.stderr
+    cid = classify_result.stdout.strip()
+    lookup = cli("lookup-classified-sections", cid, "--store", store, cwd=tmp_path)
+    assert lookup.returncode == 0, lookup.stderr
+    record = json.loads(lookup.stdout)
+    assert record["coverage"] == expected_coverage
+
+    classified_ids = {row["section_id"] for row in record["classifications"]}
+    # Section 1 (truncated by unread page 2) and Section 2 (missing on revised side with
+    # unread page 2) must not be resolved as REVISED or UNKNOWN_ABSENCE.
+    assert "1" not in classified_ids
+    assert "2" not in classified_ids
+    assert [row["reason"] for row in _unresolved_for(record, "1")] == ["incomplete_ingest_coverage"]
+    assert [row["reason"] for row in _unresolved_for(record, "2")] == ["incomplete_ingest_coverage"]
+    # Unaffected sections retain their classifications: verbatim page 3, revised page 4,
+    # and a new section on the revised side when the original side has complete coverage.
+    assert _row_by_section(record, "3")["change_type"] == "VERBATIM"
+    assert _row_by_section(record, "4")["change_type"] == "REVISED"
+    assert _row_by_section(record, "5")["change_type"] == "NEW"
+
+    # Reverse direction: original side has unreadable page 2, modified side is complete.
+    reverse_result = cli("classify-sections", right, left, "--store", store, cwd=tmp_path)
+    assert reverse_result.returncode == 0, reverse_result.stderr
+    assert "original" in reverse_result.stderr and "2" in reverse_result.stderr
+    assert "modified" not in reverse_result.stderr
+    reverse_record = load_classified_section_comparison(reverse_result.stdout.strip(), store=store)
+    reverse_classified_ids = {row["section_id"] for row in reverse_record["classifications"]}
+    assert "1" not in reverse_classified_ids
+    assert "2" not in reverse_classified_ids
+    assert [row["reason"] for row in _unresolved_for(reverse_record, "1")] == [
+        "incomplete_ingest_coverage"
+    ]
+    assert [row["reason"] for row in _unresolved_for(reverse_record, "2")] == [
+        "incomplete_ingest_coverage"
+    ]
+    assert _row_by_section(reverse_record, "5")["change_type"] == "UNKNOWN_ABSENCE"
+
+    # Tampering recorded coverage and recomputing record_sha256 must fail lookup.
+    artifact = store / f"{cid}.json"
+    tampered = json.loads(artifact.read_bytes())
+    tampered["coverage"]["modified"] = {"status": "complete", "unreadable_pages": []}
+    tampered.pop("record_sha256")
+    tampered["record_sha256"] = sha256_bytes(blackline._canonical_bytes(tampered))
+    artifact.write_bytes(blackline._canonical_bytes(tampered))
+    tampered_lookup = cli("lookup-classified-sections", cid, "--store", store, cwd=tmp_path)
+    assert tampered_lookup.returncode == 1
+    assert tampered_lookup.stdout == ""
+    assert "comparison coverage tamper" in tampered_lookup.stderr
+
+    # Retired v1 schema and classification engine are rejected explicitly.
+    retired_schema = json.loads(blackline._canonical_bytes(record))
+    retired_schema.pop("record_sha256")
+    retired_schema.pop("coverage")
+    retired_schema["schema_version"] = "section-classified-comparison/v1"
+    retired_schema["record_sha256"] = sha256_bytes(blackline._canonical_bytes(retired_schema))
+    artifact.write_bytes(blackline._canonical_bytes(retired_schema))
+    with pytest.raises(ValueError, match="section-classified-comparison/v1 is retired"):
+        load_classified_section_comparison(cid, store=store)
+
+    retired_engine = json.loads(blackline._canonical_bytes(record))
+    retired_engine.pop("record_sha256")
+    retired_engine["identity"]["options"]["classification_engine"] = "segment-classify/v1"
+    retired_engine["identity_sha256"] = sha256_bytes(
+        blackline._canonical_bytes(retired_engine["identity"])
+    )
+    retired_engine["record_sha256"] = sha256_bytes(blackline._canonical_bytes(retired_engine))
+    artifact.write_bytes(blackline._canonical_bytes(retired_engine))
+    with pytest.raises(ValueError, match="segment-classify/v1 is retired"):
+        load_classified_section_comparison(cid, store=store)

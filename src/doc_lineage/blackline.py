@@ -278,7 +278,8 @@ def emit_lineage_edges_ndjson(pairs: Iterable[SectionPair]) -> str:
 
 # Repo-owned envelope: same opaque ID syntax as the independently developed
 # DOCX scope (#110 / PR #127), with a separate schema and explicit fidelity mode.
-SECTION_COMPARISON_SCHEMA = "section-pairing-comparison/v1"
+SECTION_COMPARISON_SCHEMA = "section-pairing-comparison/v2"
+RETIRED_SECTION_COMPARISON_SCHEMAS = frozenset({"section-pairing-comparison/v1"})
 SECTION_COMPARISON_ID_RE = re.compile(r"cmp_[0-9a-f]{32}")
 SECTION_PAIRING_MODE = "extracted-pdf-sections"
 
@@ -323,7 +324,7 @@ def _run_file(run: Path, relative: str) -> bytes:
 
 def load_section_ingest(
     run_dir: Path,
-) -> tuple[dict[str, str], DocumentSections, dict[str, Segment]]:
+) -> tuple[dict[str, str], DocumentSections, dict[str, Segment], dict[str, Any]]:
     """Validate a persisted PDF ingest, including every manifested artifact.
 
     No parsing, OCR, network or native helper runs here. Legacy runs without a
@@ -412,7 +413,11 @@ def load_section_ingest(
         "segments_sha256": sha256_bytes(segment_bytes),
         "manifest_sha256": sha256_bytes(manifest_bytes),
     }
-    return binding, build_section_tree(segments, source_sha256=digest), segment_index
+    coverage = {
+        "status": str(payload["coverage"]["status"]),
+        "unreadable_pages": sorted(payload["unreadable_pages"]),
+    }
+    return binding, build_section_tree(segments, source_sha256=digest), segment_index, coverage
 
 
 def unassigned_diagnostics(doc: DocumentSections) -> dict[str, Any]:
@@ -425,11 +430,11 @@ def unassigned_diagnostics(doc: DocumentSections) -> dict[str, Any]:
 
 def _section_comparison(
     original_run: Path, modified_run: Path, threshold: float
-) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[dict[str, Any], list[dict[str, Any]], dict[str, Any], dict[str, Any]]:
     if isinstance(threshold, bool) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError("threshold must be finite and between 0 and 1")
-    original, left, _ = load_section_ingest(original_run)
-    modified, right, _ = load_section_ingest(modified_run)
+    original, left, _, original_coverage = load_section_ingest(original_run)
+    modified, right, _, modified_coverage = load_section_ingest(modified_run)
     identity = {
         "schema_version": "comparison-identity/v1",
         "mode": SECTION_PAIRING_MODE,
@@ -444,7 +449,11 @@ def _section_comparison(
         "original": unassigned_diagnostics(left),
         "modified": unassigned_diagnostics(right),
     }
-    return identity, decisions, unassigned
+    coverage = {
+        "original": original_coverage,
+        "modified": modified_coverage,
+    }
+    return identity, decisions, unassigned, coverage
 
 
 def create_section_comparison(
@@ -455,7 +464,9 @@ def create_section_comparison(
     threshold: float = DEFAULT_HEADER_CONFIDENCE_THRESHOLD,
 ) -> str:
     """Publish an immutable section-pair artifact after validating both inputs."""
-    identity, decisions, unassigned = _section_comparison(original_run, modified_run, threshold)
+    identity, decisions, unassigned, coverage = _section_comparison(
+        original_run, modified_run, threshold
+    )
     directory = store.expanduser().resolve()
     record = {
         "schema_version": SECTION_COMPARISON_SCHEMA,
@@ -469,6 +480,7 @@ def create_section_comparison(
         },
         "decisions": decisions,
         "unassigned": unassigned,
+        "coverage": coverage,
     }
     record["record_sha256"] = sha256_bytes(_canonical_bytes(record))
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -509,10 +521,13 @@ def load_section_comparison(
         raise ValueError("comparison artifact tamper: record hash mismatch")
     record["record_sha256"] = checksum
     try:
-        if (
-            record["schema_version"] != SECTION_COMPARISON_SCHEMA
-            or record["comparison_id"] != comparison_id
-        ):
+        schema_version = record["schema_version"]
+        if schema_version in RETIRED_SECTION_COMPARISON_SCHEMAS:
+            raise ValueError(
+                f"comparison schema {schema_version} is retired and is not replayed by "
+                f"{SECTION_COMPARISON_SCHEMA}; run pair-sections again to create a new comparison"
+            )
+        if schema_version != SECTION_COMPARISON_SCHEMA or record["comparison_id"] != comparison_id:
             raise ValueError("comparison schema/mode/ID mismatch")
         identity = record["identity"]
         if not isinstance(identity, dict) or identity.get("mode") != SECTION_PAIRING_MODE:
@@ -537,7 +552,7 @@ def load_section_comparison(
             raise ValueError("invalid ingest run locators")
         left = original_run if original_run is not None else directory / runs["original"]
         right = modified_run if modified_run is not None else directory / runs["modified"]
-        current_identity, decisions, unassigned = _section_comparison(
+        current_identity, decisions, unassigned, coverage = _section_comparison(
             left, right, recorded_threshold
         )
         if (
@@ -555,14 +570,18 @@ def load_section_comparison(
             raise ValueError("comparison decisions tamper or unsupported engine version")
         if unassigned != record["unassigned"]:
             raise ValueError("comparison unassigned-text diagnostics tamper")
+        if _canonical_bytes(coverage) != _canonical_bytes(record["coverage"]):
+            raise ValueError("comparison coverage tamper")
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("invalid comparison artifact structure") from exc
     return record
 
 
-SECTION_CLASSIFIED_SCHEMA = "section-classified-comparison/v1"
+SECTION_CLASSIFIED_SCHEMA = "section-classified-comparison/v2"
+RETIRED_SECTION_CLASSIFIED_SCHEMAS = frozenset({"section-classified-comparison/v1"})
 SECTION_CLASSIFIED_MODE = "classified-extracted-pdf-sections"
-CLASSIFICATION_ENGINE = "segment-classify/v1"
+CLASSIFICATION_ENGINE = "segment-classify/v2"
+RETIRED_CLASSIFICATION_ENGINES = frozenset({"segment-classify/v1"})
 CLASSIFIED_ROW_SCHEMA = "section-classification/v1"
 UNRESOLVED_ROW_SCHEMA = "section-classification-unresolved/v1"
 _COMPARE_DATA = files("doc_lineage.compare").joinpath("data")
@@ -663,13 +682,44 @@ def unresolved_row_for(
     return row
 
 
+def _section_pages(section: Section, segments: Mapping[str, Segment]) -> tuple[int, int]:
+    """Return inclusive one-based (first_page, last_page) span for a section."""
+    pages = [segments[segment_id].page for segment_id in section.segment_ids]
+    return min(pages), max(pages)
+
+
+def _unread_page_affects_two_sided_pair(
+    pair: SectionPair,
+    left_segments: Mapping[str, Segment],
+    right_segments: Mapping[str, Segment],
+    left_unread: set[int],
+    right_unread: set[int],
+) -> bool:
+    """Return True when differing unread pages fall inside or directly after a section."""
+    if pair.left is None or pair.right is None:
+        return False
+    differing_unread = left_unread ^ right_unread
+    if not differing_unread:
+        return False
+    left_start, left_end = _section_pages(pair.left, left_segments)
+    right_start, right_end = _section_pages(pair.right, right_segments)
+    return any(
+        left_start <= page <= left_end + 1 or right_start <= page <= right_end + 1
+        for page in differing_unread
+    )
+
+
 def _section_classified(
     original_run: Path, modified_run: Path, threshold: float
-) -> tuple[dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any]]:
+) -> tuple[
+    dict[str, Any], list[dict[str, Any]], list[dict[str, Any]], dict[str, Any], dict[str, Any]
+]:
     if isinstance(threshold, bool) or not math.isfinite(threshold) or not 0 <= threshold <= 1:
         raise ValueError("threshold must be finite and between 0 and 1")
-    original, left, left_segments = load_section_ingest(original_run)
-    modified, right, right_segments = load_section_ingest(modified_run)
+    original, left, left_segments, original_coverage = load_section_ingest(original_run)
+    modified, right, right_segments, modified_coverage = load_section_ingest(modified_run)
+    left_unread = set(original_coverage["unreadable_pages"])
+    right_unread = set(modified_coverage["unreadable_pages"])
     identity = {
         "schema_version": "comparison-identity/v1",
         "mode": SECTION_CLASSIFIED_MODE,
@@ -709,6 +759,11 @@ def _section_classified(
             unresolved.append(unresolved_row_for(pair, provenance, reason="low_header_confidence"))
             continue
         if pair.pairing_method == "manual_review" and ((pair.left is None) ^ (pair.right is None)):
+            if (pair.left is None and left_unread) or (pair.right is None and right_unread):
+                unresolved.append(
+                    unresolved_row_for(pair, provenance, reason="incomplete_ingest_coverage")
+                )
+                continue
             classified = _classify_pair(pair, tiers=tiers, classes=classes)
             classifications.append(classified_row_for(pair, classified, provenance))
             continue
@@ -716,12 +771,23 @@ def _section_classified(
             unresolved.append(unresolved_row_for(pair, provenance, reason="unmatched_section"))
             continue
         classified = _classify_pair(pair, tiers=tiers, classes=classes)
+        if classified.change_type != "VERBATIM" and _unread_page_affects_two_sided_pair(
+            pair, left_segments, right_segments, left_unread, right_unread
+        ):
+            unresolved.append(
+                unresolved_row_for(pair, provenance, reason="incomplete_ingest_coverage")
+            )
+            continue
         classifications.append(classified_row_for(pair, classified, provenance))
     unassigned = {
         "original": unassigned_diagnostics(left),
         "modified": unassigned_diagnostics(right),
     }
-    return identity, classifications, unresolved, unassigned
+    coverage = {
+        "original": original_coverage,
+        "modified": modified_coverage,
+    }
+    return identity, classifications, unresolved, unassigned, coverage
 
 
 def create_classified_section_comparison(
@@ -732,7 +798,7 @@ def create_classified_section_comparison(
     threshold: float = DEFAULT_HEADER_CONFIDENCE_THRESHOLD,
 ) -> str:
     """Publish a content-bound classified section comparison."""
-    identity, classifications, unresolved, unassigned = _section_classified(
+    identity, classifications, unresolved, unassigned, coverage = _section_classified(
         original_run, modified_run, threshold
     )
     directory = store.expanduser().resolve()
@@ -748,6 +814,7 @@ def create_classified_section_comparison(
         "classifications": classifications,
         "unresolved": unresolved,
         "unassigned": unassigned,
+        "coverage": coverage,
     }
     record["record_sha256"] = sha256_bytes(_canonical_bytes(record))
     directory.mkdir(mode=0o700, parents=True, exist_ok=True)
@@ -784,10 +851,13 @@ def load_classified_section_comparison(
         raise ValueError("comparison artifact tamper: record hash mismatch")
     record["record_sha256"] = checksum
     try:
-        if (
-            record["schema_version"] != SECTION_CLASSIFIED_SCHEMA
-            or record["comparison_id"] != comparison_id
-        ):
+        schema_version = record["schema_version"]
+        if schema_version in RETIRED_SECTION_CLASSIFIED_SCHEMAS:
+            raise ValueError(
+                f"comparison schema {schema_version} is retired and is not replayed by "
+                f"{SECTION_CLASSIFIED_SCHEMA}; run classify-sections again to create a new comparison"
+            )
+        if schema_version != SECTION_CLASSIFIED_SCHEMA or record["comparison_id"] != comparison_id:
             raise ValueError("comparison schema/mode/ID mismatch")
         identity = record["identity"]
         if not isinstance(identity, dict) or identity.get("mode") != SECTION_CLASSIFIED_MODE:
@@ -800,8 +870,14 @@ def load_classified_section_comparison(
             )
         if pairing_engine != SECTION_ENGINE:
             raise ValueError(f"unsupported pairing engine: {pairing_engine!r}")
-        if identity["options"]["classification_engine"] != CLASSIFICATION_ENGINE:
-            raise ValueError("unsupported classification engine")
+        classification_engine = identity["options"]["classification_engine"]
+        if classification_engine in RETIRED_CLASSIFICATION_ENGINES:
+            raise ValueError(
+                f"classification engine {classification_engine} is retired and is not replayed by "
+                f"{CLASSIFICATION_ENGINE}; run classify-sections again to create a new comparison"
+            )
+        if classification_engine != CLASSIFICATION_ENGINE:
+            raise ValueError(f"unsupported classification engine: {classification_engine!r}")
         if identity["catalogs"] != _catalog_bindings():
             raise ValueError("comparison catalog tamper: catalog inputs mismatch")
         recorded_threshold = identity["options"]["header_confidence_threshold"]
@@ -816,7 +892,7 @@ def load_classified_section_comparison(
             raise ValueError("invalid ingest run locators")
         left = original_run if original_run is not None else directory / runs["original"]
         right = modified_run if modified_run is not None else directory / runs["modified"]
-        current_identity, classifications, unresolved, unassigned = _section_classified(
+        current_identity, classifications, unresolved, unassigned, coverage = _section_classified(
             left, right, recorded_threshold
         )
         if (
@@ -836,6 +912,8 @@ def load_classified_section_comparison(
             raise ValueError("comparison unresolved pairing tamper")
         if _canonical_bytes(unassigned) != _canonical_bytes(record["unassigned"]):
             raise ValueError("comparison unassigned-text diagnostics tamper")
+        if _canonical_bytes(coverage) != _canonical_bytes(record["coverage"]):
+            raise ValueError("comparison coverage tamper")
     except (KeyError, TypeError, AttributeError) as exc:
         raise ValueError("invalid comparison artifact structure") from exc
     return record
