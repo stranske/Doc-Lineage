@@ -121,6 +121,28 @@ def make_renumbered_clause_runs(root: Path) -> tuple[Path, Path]:
     return root / "before", root / "after"
 
 
+def make_duplicate_title_mismatch_runs(root: Path) -> tuple[Path, Path]:
+    """Duplicate section 2 on the left, one different-titled section 2 on the right."""
+    root.mkdir(parents=True, exist_ok=True)
+    for name, headings in [
+        ("before", ["1. FEES", "2. TERM", "2. TERM"]),
+        ("after", ["1. FEES", "2. FEES"]),
+    ]:
+        source = root / f"{name}.pdf"
+        pdf = canvas.Canvas(str(source), invariant=1)
+        for header in headings:
+            pdf.drawString(72, 720, header)
+            pdf.drawString(72, 700, f"Body under {header}.")
+            pdf.showPage()
+        pdf.save()
+        result = cli(
+            "ingest", source, "--output", root / name, "--no-docling", "--no-ocr", cwd=root
+        )
+        assert result.returncode == 0, result.stderr
+        source.unlink()
+    return root / "before", root / "after"
+
+
 def make_duplicate_runs(root: Path) -> tuple[Path, Path]:
     """Pairing-only duplicate-ID control fixture (same as comparison CLI regression)."""
     root.mkdir(parents=True, exist_ok=True)
@@ -212,6 +234,26 @@ def test_partial_ingest_gap_classify_lookup_replay(tmp_path: Path) -> None:
         load_classified_section_comparison(cid, store=relocated / "store")
 
 
+def test_pair_sections_title_mismatch_warning(tmp_path: Path) -> None:
+    left, right = make_renumbered_clause_runs(tmp_path)
+    store = tmp_path / "store"
+    result = cli("pair-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    cid = result.stdout.strip()
+    assert re.fullmatch(r"cmp_[0-9a-f]{32}", cid)
+    assert "2 same-number section pair(s)" in result.stderr
+    record = json.loads((store / f"{cid}.json").read_bytes())
+    mismatch_decisions = [
+        decision
+        for decision in record["decisions"]
+        if decision.get("manual_review_reason") == "section_title_mismatch"
+    ]
+    assert {decision["section_id"] for decision in mismatch_decisions} == {"2", "3"}
+    fees = next(decision for decision in record["decisions"] if decision["section_id"] == "1")
+    assert fees.get("manual_review_reason") != "section_title_mismatch"
+    assert fees["pairing_method"] == "section_id"
+
+
 def test_renumbered_clause_is_not_classified(tmp_path: Path) -> None:
     left, right = make_renumbered_clause_runs(tmp_path)
     store = tmp_path / "store"
@@ -219,8 +261,8 @@ def test_renumbered_clause_is_not_classified(tmp_path: Path) -> None:
     assert result.returncode == 0, result.stderr
     assert "mismatched titles" in result.stderr
     cid = result.stdout.strip()
-    _, left_doc, _ = load_section_ingest(left)
-    _, right_doc, _ = load_section_ingest(right)
+    _, left_doc, left_segments = load_section_ingest(left)
+    _, right_doc, right_segments = load_section_ingest(right)
     left_titles = {section.section_id: section.title for section in left_doc.sections}
     right_titles = {section.section_id: section.title for section in right_doc.sections}
 
@@ -241,9 +283,35 @@ def test_renumbered_clause_is_not_classified(tmp_path: Path) -> None:
             assert left_titles[section_id] == right_titles[section_id]
     assert [row["section_id"] for row in record["classifications"]] == ["1"]
 
-    for row in record["unresolved"]:
-        if row["reason"] == "section_title_mismatch":
-            assert row["left_segment_ids"] or row["right_segment_ids"]
+    for row in mismatch_rows:
+        section_id = row["section_id"]
+        left_section = next(
+            section for section in left_doc.sections if section.section_id == section_id
+        )
+        right_section = next(
+            section for section in right_doc.sections if section.section_id == section_id
+        )
+        left_ids = list(left_section.segment_ids)
+        right_ids = list(right_section.segment_ids)
+        assert row["left_segment_ids"] == left_ids
+        assert row["right_segment_ids"] == right_ids
+        assert row["left_evidence_pages"] == sorted(
+            {left_segments[segment_id].page - 1 for segment_id in left_ids}
+        )
+        assert row["right_evidence_pages"] == sorted(
+            {right_segments[segment_id].page - 1 for segment_id in right_ids}
+        )
+
+
+def test_duplicate_id_row_keeps_title_mismatch_indicator(tmp_path: Path) -> None:
+    left, right = make_duplicate_title_mismatch_runs(tmp_path)
+    store = tmp_path / "store"
+    result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "mismatched titles" in result.stderr
+    record = json.loads((store / f"{result.stdout.strip()}.json").read_bytes())
+    dup_rows = [row for row in record["unresolved"] if row["reason"] == "duplicate_section_id"]
+    assert any(row.get("section_title_mismatch") for row in dup_rows)
 
 
 def test_independent_classify_lookup_replay(

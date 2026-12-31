@@ -653,11 +653,14 @@ def unresolved_row_for(
     pair: SectionPair, provenance: dict[str, Any], *, reason: str
 ) -> dict[str, Any]:
     """Serialize one pairing row that does not receive automatic classification."""
-    return {
+    row: dict[str, Any] = {
         "schema_version": UNRESOLVED_ROW_SCHEMA,
         **provenance,
         "reason": reason,
     }
+    if pair.manual_review_reason == "section_title_mismatch":
+        row["section_title_mismatch"] = True
+    return row
 
 
 def _section_classified(

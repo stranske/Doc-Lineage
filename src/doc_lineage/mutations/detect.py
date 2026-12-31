@@ -44,6 +44,8 @@ def detect_change_classes(
             continue
         if pair.left.text == pair.right.text:
             continue
+        if pair.manual_review_reason == "section_title_mismatch":
+            continue
         if GATE_PROVISION_SECTION_RE.match(pair.left.text):
             classes.append("gate_provision_change")
     return tuple(classes)

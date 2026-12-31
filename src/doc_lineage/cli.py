@@ -324,7 +324,8 @@ def main(argv: Sequence[str] | None = None) -> int:
                 title_mismatch_count = sum(
                     1
                     for row in record["unresolved"]
-                    if row.get("reason") == "section_title_mismatch"
+                    if row.get("section_title_mismatch")
+                    or row.get("reason") == "section_title_mismatch"
                 )
                 if title_mismatch_count:
                     print(
