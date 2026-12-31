@@ -358,6 +358,144 @@ def test_reference_run_rejects_nonempty_destination_across_entities(tmp_path: Pa
     assert sorted(p.name for p in out_dir.glob("evidence-*.json")) == original_evidence
 
 
+_SINGLE_RATE_FEE = (
+    "1. MANAGEMENT FEE The Partnership shall pay the General Partner an annual "
+    "management fee equal to 2.0% of aggregate Capital Commitments."
+)
+
+
+def _write_mixed_native_fee_pdf(path: Path) -> None:
+    from PIL import Image, ImageDraw
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    image = Image.new("RGB", (240, 120), "white")
+    ImageDraw.Draw(image).text((20, 50), "SYNTHETIC SCANNED CLAUSE", fill="black")
+    pdf = canvas.Canvas(str(path), pageCompression=0)
+    pdf.drawString(72, 750, _SINGLE_RATE_FEE)
+    pdf.showPage()
+    pdf.drawImage(ImageReader(image), 72, 600, width=240, height=120)
+    pdf.showPage()
+    pdf.save()
+
+
+def _write_ocr_only_fee_pdf(path: Path) -> None:
+    from PIL import Image, ImageDraw
+    from reportlab.lib.utils import ImageReader
+    from reportlab.pdfgen import canvas
+
+    image = Image.new("RGB", (400, 120), "white")
+    ImageDraw.Draw(image).text((10, 50), "SCANNED FEE PAGE", fill="black")
+    pdf = canvas.Canvas(str(path), pageCompression=0)
+    pdf.drawImage(ImageReader(image), 72, 600, width=400, height=120)
+    pdf.showPage()
+    pdf.save()
+
+
+def _load_run_summary(out_dir: Path) -> dict[str, object]:
+    return json.loads((out_dir / "run.json").read_text(encoding="utf-8"))["inputs"]["summary"]
+
+
+@pytest.mark.parametrize(
+    ("fixture_factory", "ocr_recognizer", "expected_basis", "expected_pages", "fact_basis"),
+    [
+        pytest.param(
+            lambda tmp: FIXTURE,
+            None,
+            "native",
+            2,
+            "native",
+            id="native_only",
+        ),
+        pytest.param(
+            lambda tmp: _write_ocr_only_fee_pdf(tmp / "ocr_fee.pdf") or tmp / "ocr_fee.pdf",
+            lambda: _SINGLE_RATE_FEE,
+            "ocr",
+            1,
+            "ocr",
+            id="ocr_only",
+        ),
+        pytest.param(
+            lambda tmp: _write_mixed_native_fee_pdf(tmp / "mixed_fee.pdf") or tmp / "mixed_fee.pdf",
+            lambda: "Supplemental scanned paragraph",
+            "mixed",
+            2,
+            "native",
+            id="mixed",
+        ),
+    ],
+)
+def test_run_summary_records_document_basis(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    fixture_factory: object,
+    ocr_recognizer: object | None,
+    expected_basis: str,
+    expected_pages: int,
+    fact_basis: str,
+) -> None:
+    from doc_lineage import ingest as ingest_module
+    from doc_lineage.extract.ocr import CallableOCRBackend
+
+    source = fixture_factory(tmp_path)
+    assert isinstance(source, Path)
+
+    if ocr_recognizer is not None:
+        fee_text = ocr_recognizer()
+
+        def recognize(image, *, rotation=0):
+            return fee_text
+
+        monkeypatch.setattr(
+            ingest_module,
+            "default_ocr_backend",
+            lambda: CallableOCRBackend(recognize),
+        )
+
+    out_dir = tmp_path / "out"
+    emit_reference_run(source, out_dir, entity_ref=ENTITY_REF, as_of=AS_OF)
+
+    summary = _load_run_summary(out_dir)
+    assert summary["text_basis"] == expected_basis
+    assert summary["pages_with_text"] == expected_pages
+
+    facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    assert len(facts) >= 1
+    assert facts[0]["text_basis"] == fact_basis
+
+
+def test_run_summary_partial_ingest_document_basis(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from doc_lineage import ingest as ingest_module
+    from doc_lineage.extract.ocr import CallableOCRBackend
+    from tests.ingest.test_ingest_synthetic_pdf import _write_ocr_ingest_pdf
+
+    source = tmp_path / "partial.pdf"
+    _write_ocr_ingest_pdf(source, native=True, scanned_pages=2)
+    calls: list[int] = []
+
+    def recognize(image, *, rotation=0):
+        calls.append(1)
+        return "Recovered page two" if len(calls) == 1 else None
+
+    monkeypatch.setattr(
+        ingest_module,
+        "default_ocr_backend",
+        lambda: CallableOCRBackend(recognize),
+    )
+
+    out_dir = tmp_path / "out"
+    emit_reference_run(source, out_dir, entity_ref=ENTITY_REF, as_of=AS_OF)
+
+    facts = json.loads((out_dir / "facts.json").read_text(encoding="utf-8"))["facts"]
+    assert facts == []
+
+    summary = _load_run_summary(out_dir)
+    assert summary["text_basis"] == "mixed"
+    assert summary["pages_with_text"] == 2
+
+
 def test_reference_run_rejects_symlinked_parent_and_output_dirs(tmp_path: Path) -> None:
     external_dir = tmp_path / "external"
     external_dir.mkdir()
