@@ -53,8 +53,8 @@ INLINE_SECTION_HEADER_RE = re.compile(
     r"(?P<title>[A-Z]{2,}(?:[ \t]+[A-Z]{2,})*)(?![A-Za-z0-9])",
     re.MULTILINE,
 )
-SECTION_ENGINE = "section-id/v2"
-RETIRED_SECTION_ENGINES = frozenset({"section-id/v1"})
+SECTION_ENGINE = "section-id/v3"
+RETIRED_SECTION_ENGINES = frozenset({"section-id/v1", "section-id/v2"})
 PairingMethod = Literal["section_id", "manual_review"]
 MANUAL_REVIEW_CONFIDENCE = 0.0
 
@@ -84,6 +84,7 @@ class SectionPair:
     right: Section | None
     pairing_method: PairingMethod
     confidence: float
+    manual_review_reason: str | None = None
 
 
 def _finite_confidence(value: float) -> float:
@@ -186,6 +187,10 @@ def _sections_by_id(sections: Sequence[Section]) -> dict[str, list[Section]]:
     return grouped
 
 
+def _normalize_section_title(title: str) -> str:
+    return " ".join(title.split()).casefold()
+
+
 def align_sections(
     doc_a: DocumentSections,
     doc_b: DocumentSections,
@@ -214,6 +219,11 @@ def align_sections(
             left_conf = left.header_confidence if left is not None else 1.0
             right_conf = right.header_confidence if right is not None else 1.0
             confidence = min(_finite_confidence(left_conf), _finite_confidence(right_conf))
+            title_mismatch = (
+                left is not None
+                and right is not None
+                and _normalize_section_title(left.title) != _normalize_section_title(right.title)
+            )
             if (
                 left is None
                 or right is None
@@ -223,10 +233,13 @@ def align_sections(
                 or not math.isfinite(left_conf)
                 or not math.isfinite(right_conf)
                 or confidence < effective_threshold
+                or title_mismatch
             ):
                 pairing_method: PairingMethod = "manual_review"
+                manual_review_reason = "section_title_mismatch" if title_mismatch else None
             else:
                 pairing_method = "section_id"
+                manual_review_reason = None
             pairs.append(
                 SectionPair(
                     section_id=section_id,
@@ -234,6 +247,7 @@ def align_sections(
                     right=right,
                     pairing_method=pairing_method,
                     confidence=confidence,
+                    manual_review_reason=manual_review_reason,
                 )
             )
     return pairs
@@ -242,7 +256,7 @@ def align_sections(
 def lineage_edge_for(pair: SectionPair) -> dict[str, Any]:
     """Serialize one pairing decision as a lineage-edges/v1 record."""
     confidence = _finite_confidence(pair.confidence)
-    return {
+    edge: dict[str, Any] = {
         "schema_version": LINEAGE_EDGES_SCHEMA_VERSION,
         "section_id": pair.section_id,
         "left_section_id": pair.left.section_id if pair.left is not None else None,
@@ -252,6 +266,9 @@ def lineage_edge_for(pair: SectionPair) -> dict[str, Any]:
         "left_title": pair.left.title if pair.left is not None else None,
         "right_title": pair.right.title if pair.right is not None else None,
     }
+    if pair.manual_review_reason is not None:
+        edge["manual_review_reason"] = pair.manual_review_reason
+    return edge
 
 
 def emit_lineage_edges_ndjson(pairs: Iterable[SectionPair]) -> str:
@@ -677,6 +694,9 @@ def _section_classified(
         provenance = _provenance_for_pair(pair, left_segments, right_segments)
         if pair.section_id in duplicate_ids:
             unresolved.append(unresolved_row_for(pair, provenance, reason="duplicate_section_id"))
+            continue
+        if pair.manual_review_reason == "section_title_mismatch":
+            unresolved.append(unresolved_row_for(pair, provenance, reason="section_title_mismatch"))
             continue
         if (
             pair.pairing_method == "manual_review"

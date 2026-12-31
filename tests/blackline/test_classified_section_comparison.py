@@ -25,6 +25,7 @@ from doc_lineage.blackline import (
     Section,
     create_classified_section_comparison,
     load_classified_section_comparison,
+    load_section_ingest,
 )
 from doc_lineage.compare.classify import load_class_catalog, load_tier_catalog
 from doc_lineage.identity import sha256_bytes
@@ -94,6 +95,28 @@ def make_partial_gap_classified_runs(root: Path) -> tuple[Path, Path]:
         assert segments["coverage"]["status"] == "partial"
         assert segments["unreadable_pages"] == [2]
         assert [row["page"] for row in segments["segments"]] == [1, 3]
+        source.unlink()
+    return root / "before", root / "after"
+
+
+def make_renumbered_clause_runs(root: Path) -> tuple[Path, Path]:
+    """Insert a new clause 2 so same-number pairing would mis-compare headings."""
+    root.mkdir(parents=True, exist_ok=True)
+    for name, headings in [
+        ("before", ["1. FEES", "2. KEY PERSON", "3. TERM"]),
+        ("after", ["1. FEES", "2. CARRIED INTEREST", "3. KEY PERSON"]),
+    ]:
+        source = root / f"{name}.pdf"
+        pdf = canvas.Canvas(str(source), invariant=1)
+        for header in headings:
+            pdf.drawString(72, 720, header)
+            pdf.drawString(72, 700, f"Body text under {header}.")
+            pdf.showPage()
+        pdf.save()
+        result = cli(
+            "ingest", source, "--output", root / name, "--no-docling", "--no-ocr", cwd=root
+        )
+        assert result.returncode == 0, result.stderr
         source.unlink()
     return root / "before", root / "after"
 
@@ -187,6 +210,40 @@ def test_partial_ingest_gap_classify_lookup_replay(tmp_path: Path) -> None:
     apply_hash_consistent_malformation(relocated / "before", "shifted_locator")
     with pytest.raises(ValueError, match="^segment/evidence provenance mismatch$"):
         load_classified_section_comparison(cid, store=relocated / "store")
+
+
+def test_renumbered_clause_is_not_classified(tmp_path: Path) -> None:
+    left, right = make_renumbered_clause_runs(tmp_path)
+    store = tmp_path / "store"
+    result = cli("classify-sections", left, right, "--store", store, cwd=tmp_path)
+    assert result.returncode == 0, result.stderr
+    assert "mismatched titles" in result.stderr
+    cid = result.stdout.strip()
+    _, left_doc, _ = load_section_ingest(left)
+    _, right_doc, _ = load_section_ingest(right)
+    left_titles = {section.section_id: section.title for section in left_doc.sections}
+    right_titles = {section.section_id: section.title for section in right_doc.sections}
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    replay = cli("lookup-classified-sections", cid, "--store", store, cwd=elsewhere)
+    assert replay.returncode == 0, replay.stderr
+    record = json.loads(replay.stdout)
+
+    mismatch_rows = [
+        row for row in record["unresolved"] if row["reason"] == "section_title_mismatch"
+    ]
+    assert {row["section_id"] for row in mismatch_rows} == {"2", "3"}
+
+    for row in record["classifications"]:
+        section_id = row["section_id"]
+        if row["left_segment_ids"] and row["right_segment_ids"]:
+            assert left_titles[section_id] == right_titles[section_id]
+    assert [row["section_id"] for row in record["classifications"]] == ["1"]
+
+    for row in record["unresolved"]:
+        if row["reason"] == "section_title_mismatch":
+            assert row["left_segment_ids"] or row["right_segment_ids"]
 
 
 def test_independent_classify_lookup_replay(

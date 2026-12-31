@@ -522,7 +522,7 @@ def test_offline_synthetic_lpa_yields_sections_1_to_4(tmp_path: Path) -> None:
     run = tmp_path / "lpa"
     cid = create_section_comparison(run, run, store=store)
     record = load_section_comparison(cid, store=store)
-    assert record["identity"]["options"]["engine"] == "section-id/v2"
+    assert record["identity"]["options"]["engine"] == "section-id/v3"
     assert [d["section_id"] for d in record["decisions"]] == ["1", "2", "3", "4"]
     assert all(d["pairing_method"] == "section_id" for d in record["decisions"])
     # The title block before "1. MANAGEMENT FEE" is reported, not silently dropped.
@@ -607,6 +607,30 @@ def test_section_id_v1_comparison_records_are_rejected(tmp_path: Path) -> None:
     record["record_sha256"] = sha256_bytes(_canonical_bytes(record))
     path.write_bytes(_canonical_bytes(record))
     with pytest.raises(ValueError, match="section-id/v1 is retired"):
+        load_section_comparison(cid, store=store)
+
+
+def test_section_id_v2_comparison_records_are_rejected(tmp_path: Path) -> None:
+    from tests.blackline.test_comparison_run_cli import make_runs
+
+    from doc_lineage.blackline import (
+        _canonical_bytes,
+        create_section_comparison,
+        load_section_comparison,
+    )
+    from doc_lineage.identity import sha256_bytes
+
+    left, right = make_runs(tmp_path)
+    store = tmp_path / "comparisons"
+    cid = create_section_comparison(left, right, store=store)
+    path = store / f"{cid}.json"
+    record = json.loads(path.read_bytes())
+    record.pop("record_sha256")
+    record["identity"]["options"]["engine"] = "section-id/v2"
+    record["identity_sha256"] = sha256_bytes(_canonical_bytes(record["identity"]))
+    record["record_sha256"] = sha256_bytes(_canonical_bytes(record))
+    path.write_bytes(_canonical_bytes(record))
+    with pytest.raises(ValueError, match="section-id/v2 is retired"):
         load_section_comparison(cid, store=store)
 
 

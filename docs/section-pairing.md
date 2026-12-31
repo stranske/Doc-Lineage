@@ -5,15 +5,17 @@ semantic supersession, converts PDF to DOCX, or produces native DOCX tracked
 changes.
 
 **Alignment-only (`pair-sections`).** Pairs numbered sections only. It does not
-classify text differences. Duplicate IDs, unmatched sections and low-confidence
-headers require manual review through `build_section_tree` / `align_sections`.
+classify text differences. Duplicate IDs, same-number title disagreements,
+unmatched sections and low-confidence headers require manual review through
+`build_section_tree` / `align_sections`.
 
 **Classified (`classify-sections`).** Reuses the same pairing engine, then applies
 packaged segment classes and tiers (`segment_classes.json`,
 `segment_tiers.json`) plus the silence invariant on unambiguous pairs. Successful
 rows carry change type, tier, segment IDs and zero-based evidence pages.
-Duplicate section IDs and low-confidence pairings stay in an explicit
-`unresolved` list with provenance — no automatic classification across them.
+Duplicate section IDs, same-number title mismatches and low-confidence pairings
+stay in an explicit `unresolved` list with provenance — no automatic
+classification across them.
 Uniquely identified prior-only sections become `UNKNOWN_ABSENCE` (never
 `DROPPED` without explicit removal evidence).
 
@@ -54,7 +56,18 @@ when classifications or unresolved rows do not replay. Alignment-only
 `section-pairing-comparison/v1` records are rejected by classified lookup and
 vice versa.
 
-## Section heading grammar (`section-id/v2`)
+## Section heading grammar (`section-id/v3`)
+
+`section-id/v3` uses the same bounded inline heading grammar as v2. Pairing
+additionally refuses automatic `section_id` alignment when both sides share a
+section number but their extracted titles differ after collapsing whitespace and
+case-folding. Those pairs go to `manual_review` with reason
+`section_title_mismatch`; classified mode records them as unresolved with the
+same reason (not `low_header_confidence`). `pair-sections` and
+`classify-sections` print a stderr warning with the mismatch count when any
+occur.
+
+### Inline heading rules (unchanged since v2)
 
 The offline text producer flattens a page into one segment, so several numbered
 headings can sit inside a single segment. `build_section_tree` therefore splits
@@ -97,7 +110,7 @@ shared fleet run/manifest schemas. It contains:
   `89542e1103330e076ce1afad24091e3428fd56ee` (source #110).
 - `identity`: `comparison-identity/v1`, mode `extracted-pdf-sections`, ordered
   `original` and `modified` bindings, and `options` containing
-  `header_confidence_threshold` and engine `section-id/v2`.
+  `header_confidence_threshold` and engine `section-id/v3`.
 - Each binding includes full lowercase SHA-256 digests of the original bytes,
   `segments.json` bytes and `artifact-manifest.json` bytes.
 - `identity_sha256`: SHA-256 of canonical identity JSON; `decisions`: existing
@@ -166,12 +179,13 @@ rewriting every local record and checksum. These are trusted local records, not
 signed attestations. A future engine change needs explicit version/migration
 policy; a replay decision mismatch fails rather than silently rewriting history.
 
-**`section-id/v1` records are rejected.** v1 recognized only segment-start
-headers, so its decisions cannot be reproduced by v2 replay. Lookup of a record
-whose engine is `section-id/v1` raises `ValueError` naming the retired engine
-(CLI exit 1) before any replay; any other unknown engine is rejected the same
-way. There is no in-place migration: run `pair-sections` again on the retained
-ingest runs to create a new v2 comparison ID.
+**Retired pairing engines are rejected.** `section-id/v1` recognized only
+segment-start headers; `section-id/v2` paired on section number even when titles
+disagreed. Their stored decisions cannot be reproduced by v3 replay. Lookup of a
+record whose engine is retired raises `ValueError` naming that engine (CLI exit
+1) before any replay; any other unknown engine is rejected the same way. There
+is no in-place migration: run `pair-sections` or `classify-sections` again on the
+retained ingest runs to create a new v3 comparison ID.
 
 ### Local filesystem capability boundary
 

@@ -38,6 +38,8 @@ def detect_change_classes(
     pairs = align_sections(before_doc, after_doc)
     classes: list[str] = []
     for pair in pairs:
+        if pair.pairing_method != "section_id":
+            continue
         if pair.left is None or pair.right is None:
             continue
         if pair.left.text == pair.right.text:
