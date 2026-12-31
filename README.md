@@ -48,6 +48,12 @@ Each management-fee fact in `facts.json` carries canonical typed fields:
 - `step` and `step_label`: zero-based schedule index and period text for stepped fees (omitted for a
   single-rate fee).
 
+`run.json` `inputs.summary` also records document-level provenance for interoperability rule B10:
+
+- `text_basis`: `native`, `ocr`, or `mixed`, derived from every verified ingest segment (not from
+  individual facts).
+- `pages_with_text`: count of distinct pages that yielded at least one text segment.
+
 ## DOCX tracked-changes export
 
 Install the package and compare two DOCX files with the bundled local engine:

@@ -17,7 +17,13 @@ from typing import Any
 from doc_lineage.emit.evidence import emit_evidence_object
 from doc_lineage.extract.variables import dump_json, load_ingest, validate
 from doc_lineage.identity import sha256_bytes
-from doc_lineage.ingest import _FEE, _FEE_STAFF, _extract_verified, ingest_document
+from doc_lineage.ingest import (
+    _FEE,
+    _FEE_STAFF,
+    Segment,
+    _extract_verified,
+    ingest_document,
+)
 
 FACT_SET_SCHEMA_VERSION = "fact-set/v1"
 PRODUCER_REPO = "stranske/Doc-Lineage"
@@ -137,6 +143,18 @@ def _fact_sort_key(fact: dict[str, Any]) -> tuple[str, str, str, int]:
         str(fact["document_id"]),
         step if isinstance(step, int) else -1,
     )
+
+
+def _summary_pages_with_text(segments: tuple[Segment, ...]) -> int:
+    return len({segment.page for segment in segments})
+
+
+def _summary_text_basis(segments: tuple[Segment, ...]) -> str:
+    if all(segment.method == "ocr" for segment in segments):
+        return "ocr"
+    if all(segment.method != "ocr" for segment in segments):
+        return "native"
+    return "mixed"
 
 
 def _validate_destination(out_dir: Path) -> Path:
@@ -346,6 +364,8 @@ def emit_reference_run(
         for item in unresolved
     ]
     evidence_ids = sorted(evidence_by_id)
+    document_text_basis = _summary_text_basis(verified.segments)
+    pages_with_text = _summary_pages_with_text(verified.segments)
 
     run_record: dict[str, Any] = {
         "schema_version": "run-contract/v1",
@@ -366,6 +386,8 @@ def emit_reference_run(
                 "as_of": validated_as_of,
                 "entity_ref": entity_ref,
                 "source_filename": verified.source_name,
+                "text_basis": document_text_basis,
+                "pages_with_text": pages_with_text,
             },
         },
         "outputs": {
