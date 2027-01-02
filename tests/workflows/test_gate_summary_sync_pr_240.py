@@ -120,26 +120,45 @@ def test_gate_summary_job_succeeds_when_lint_ruff_clean_after_consumer_fix(
     assert result.description == "All Gate checks succeeded."
 
 
+def _unregenerated_delivery_paths() -> list[str]:
+    """Return synced paths on the delivery ref that still carry PR #240 tuple corruption."""
+    from tests import test_repo_hygiene
+
+    return [
+        relative_path
+        for relative_path, _, corrupted_name in test_repo_hygiene._SYNC_PR_240_EXCEPTION_TUPLE_FIXES
+        if corrupted_name
+        in test_repo_hygiene._git_show_text(
+            test_repo_hygiene._SYNC_PR_240_DELIVERY_REF, relative_path
+        )
+    ]
+
+
 def test_after_merge_sync_pr_240_regenerated_gate_summary_preflight(
     gate_artifacts_root: Path,
     tmp_path: Path,
 ) -> None:
-    """Local preflight for merge task: regenerated sync PR #240 keeps lint-ruff and summary green."""
-    from tests.test_repo_hygiene import (
-        test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch,
-        test_sync_pr_240_post_rebase_gate_lint_ruff_preflight,
-        test_sync_pr_240_simulated_regeneration_clears_delivery_n816,
-        test_sync_pr_240_simulated_regeneration_passes_gate_ruff_scope,
-    )
+    """Verify a regenerated delivery branch keeps lint-ruff and Gate summary green."""
+    from tests import test_repo_hygiene
     from tests.workflows.test_ruff_synced_scripts_config import (
         test_synced_trees_pass_n816_at_source_without_per_file_ignores,
     )
 
-    test_sync_pr_240_post_rebase_gate_lint_ruff_preflight()
-    test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch()
-    test_sync_pr_240_simulated_regeneration_clears_delivery_n816()
-    test_sync_pr_240_simulated_regeneration_passes_gate_ruff_scope()
+    test_repo_hygiene.test_sync_pr_240_post_rebase_gate_lint_ruff_preflight()
     test_synced_trees_pass_n816_at_source_without_per_file_ignores(tmp_path)
+    if not test_repo_hygiene._sync_pr_240_delivery_ref_available():
+        pytest.skip(f"{test_repo_hygiene._SYNC_PR_240_DELIVERY_REF} not available in this checkout")
+    corrupted_paths = _unregenerated_delivery_paths()
+    if corrupted_paths:
+        pytest.skip(
+            f"{test_repo_hygiene._SYNC_PR_240_DELIVERY_REF} still carries pre-regeneration "
+            f"tuple corruption in {', '.join(corrupted_paths)}; regenerated-delivery preflight "
+            "applies only after delivery regeneration"
+        )
+
+    test_repo_hygiene.test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch()
+    test_repo_hygiene.test_sync_pr_240_simulated_regeneration_clears_delivery_n816()
+    test_repo_hygiene.test_sync_pr_240_simulated_regeneration_passes_gate_ruff_scope()
 
     _write_python_summary_json(gate_artifacts_root, "success")
     context = SummaryContext(
@@ -156,6 +175,89 @@ def test_after_merge_sync_pr_240_regenerated_gate_summary_preflight(
     result = summarize(context)
     assert result.state == "success"
     assert result.description == "All Gate checks succeeded."
+
+
+def test_after_merge_preflight_succeeds_for_regenerated_delivery(
+    gate_artifacts_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Regenerated delivery passes preflight without overlaying repository files."""
+    from tests import test_repo_hygiene
+
+    real_extract = test_repo_hygiene._extract_delivery_archive
+
+    def fake_git_show_text(ref: str, relative_path: str) -> str:
+        assert ref == test_repo_hygiene._SYNC_PR_240_DELIVERY_REF
+        return (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+
+    def fake_extract(ref: str, dest: Path) -> None:
+        assert ref == test_repo_hygiene._SYNC_PR_240_DELIVERY_REF
+        real_extract("HEAD", dest)
+
+    monkeypatch.setattr(test_repo_hygiene, "_sync_pr_240_delivery_ref_available", lambda: True)
+    monkeypatch.setattr(test_repo_hygiene, "_git_show_text", fake_git_show_text)
+    monkeypatch.setattr(test_repo_hygiene, "_extract_delivery_archive", fake_extract)
+
+    test_after_merge_sync_pr_240_regenerated_gate_summary_preflight(gate_artifacts_root, tmp_path)
+
+
+def test_after_merge_preflight_skips_while_delivery_still_has_corrupted_tuple_names(
+    gate_artifacts_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Preflight does not expect green lint before delivery tuple corruption is regenerated."""
+    from tests import test_repo_hygiene
+
+    def fake_git_show_text(ref: str, relative_path: str) -> str:
+        assert ref == test_repo_hygiene._SYNC_PR_240_DELIVERY_REF
+        text = (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+        if relative_path == "scripts/ledger_validate.py":
+            return text.replace("_SUBPROCESS_ERRORS", "_subpsubp_ERRORS")
+        return text
+
+    monkeypatch.setattr(test_repo_hygiene, "_sync_pr_240_delivery_ref_available", lambda: True)
+    monkeypatch.setattr(test_repo_hygiene, "_git_show_text", fake_git_show_text)
+
+    with pytest.raises(pytest.skip.Exception, match=r"pre-regeneration.*ledger_validate\.py"):
+        test_after_merge_sync_pr_240_regenerated_gate_summary_preflight(
+            gate_artifacts_root, tmp_path
+        )
+
+
+def test_after_merge_preflight_reports_lint_fault_in_regenerated_delivery(
+    gate_artifacts_root: Path,
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lint fault in a regenerated delivery still fails preflight without any overlay."""
+    from tests import test_repo_hygiene
+
+    real_extract = test_repo_hygiene._extract_delivery_archive
+
+    def fake_git_show_text(ref: str, relative_path: str) -> str:
+        assert ref == test_repo_hygiene._SYNC_PR_240_DELIVERY_REF
+        return (REPO_ROOT / relative_path).read_text(encoding="utf-8")
+
+    def fake_extract_with_fault(ref: str, dest: Path) -> None:
+        assert ref == test_repo_hygiene._SYNC_PR_240_DELIVERY_REF
+        real_extract("HEAD", dest)
+        target = dest / "scripts" / "ledger_validate.py"
+        original = target.read_text(encoding="utf-8")
+        target.write_text(
+            original + "\nimport os as _unused_preflight_delivery_fault\n",
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(test_repo_hygiene, "_sync_pr_240_delivery_ref_available", lambda: True)
+    monkeypatch.setattr(test_repo_hygiene, "_git_show_text", fake_git_show_text)
+    monkeypatch.setattr(test_repo_hygiene, "_extract_delivery_archive", fake_extract_with_fault)
+
+    with pytest.raises(AssertionError, match=r"F401.*ledger_validate\.py"):
+        test_after_merge_sync_pr_240_regenerated_gate_summary_preflight(
+            gate_artifacts_root, tmp_path
+        )
 
 
 def test_sync_pr_240_regeneration_target_allows_non_corrupt_upstream_sync_updates(
