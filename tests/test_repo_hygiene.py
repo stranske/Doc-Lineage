@@ -375,12 +375,41 @@ _SYNC_PR_240_EXCEPTION_TUPLE_FIXES: tuple[tuple[str, str, str], ...] = (
 )
 
 
-def _overlay_consumer_sync_pr_240_script_fixes(tree_root: Path) -> None:
-    """Apply this branch's restored exception-tuple names onto a delivery scripts/tools tree."""
-    for relative_path, _, _ in _SYNC_PR_240_EXCEPTION_TUPLE_FIXES:
-        dest = tree_root / relative_path
-        dest.parent.mkdir(parents=True, exist_ok=True)
-        dest.write_text((REPO_ROOT / relative_path).read_text(encoding="utf-8"), encoding="utf-8")
+def _extract_delivery_archive(ref: str, dest: Path) -> None:
+    """Unpack ``scripts/`` and ``tools/`` from *ref* into *dest*."""
+    archive = subprocess.run(
+        ["git", "archive", ref, "scripts", "tools"],
+        cwd=REPO_ROOT,
+        capture_output=True,
+        check=False,
+    )
+    assert archive.returncode == 0, archive.stderr.decode()
+    with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
+        tar.extractall(dest, filter="data")
+
+
+def _assert_delivered_tree_passes_ruff(root: Path, *, check_n816: bool = False) -> None:
+    """Lint an unpacked delivery ``scripts/`` and ``tools/`` tree as delivered."""
+    shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
+    if check_n816:
+        completed = subprocess.run(
+            [
+                sys.executable,
+                "-m",
+                "ruff",
+                "check",
+                "--isolated",
+                "--select",
+                "N816",
+                str(root / "scripts"),
+                str(root / "tools"),
+            ],
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        assert completed.returncode == 0, completed.stdout + completed.stderr
+    _assert_ruff_lint_matches_gate_scope(root)
 
 
 def test_sync_pr_240_post_rebase_gate_lint_ruff_preflight() -> None:
@@ -447,60 +476,75 @@ def test_sync_pr_240_post_merge_regeneration_target_is_consumer_fix_branch() -> 
 
 
 def test_sync_pr_240_simulated_regeneration_clears_delivery_n816() -> None:
-    """Rebased sync PR #240 should match consumer scripts/tools for Gate lint-ruff (N816)."""
+    """Unpacked delivery ``scripts/`` and ``tools/`` pass N816 and Gate lint-ruff directly."""
     if not _sync_pr_240_delivery_ref_available():
         pytest.skip(f"{_SYNC_PR_240_DELIVERY_REF} not available in this checkout")
-    archive = subprocess.run(
-        ["git", "archive", _SYNC_PR_240_DELIVERY_REF, "scripts", "tools"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        check=False,
-    )
-    assert archive.returncode == 0, archive.stderr.decode()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
-            tar.extractall(root, filter="data")
-        _overlay_consumer_sync_pr_240_script_fixes(root)
-        shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
-        completed = subprocess.run(
-            [
-                sys.executable,
-                "-m",
-                "ruff",
-                "check",
-                "--isolated",
-                "--select",
-                "N816",
-                str(root / "scripts"),
-                str(root / "tools"),
-            ],
-            capture_output=True,
-            text=True,
-            check=False,
-        )
-        assert completed.returncode == 0, completed.stdout + completed.stderr
-        _assert_ruff_lint_matches_gate_scope(root)
+        _extract_delivery_archive(_SYNC_PR_240_DELIVERY_REF, root)
+        _assert_delivered_tree_passes_ruff(root, check_n816=True)
 
 
 def test_sync_pr_240_simulated_regeneration_passes_gate_ruff_scope() -> None:
-    """Post-merge preflight: regenerated delivery tree matches Gate lint-ruff policy."""
+    """Unpacked delivery ``scripts/`` and ``tools/`` match Gate lint-ruff policy directly."""
     if not _sync_pr_240_delivery_ref_available():
         pytest.skip(f"{_SYNC_PR_240_DELIVERY_REF} not available in this checkout")
-    archive = subprocess.run(
-        ["git", "archive", _SYNC_PR_240_DELIVERY_REF, "scripts", "tools"],
-        cwd=REPO_ROOT,
-        capture_output=True,
-        check=False,
-    )
-    assert archive.returncode == 0, archive.stderr.decode()
     with tempfile.TemporaryDirectory() as tmp:
         root = Path(tmp)
-        with tarfile.open(fileobj=io.BytesIO(archive.stdout), mode="r:") as tar:
-            tar.extractall(root, filter="data")
-        _overlay_consumer_sync_pr_240_script_fixes(root)
-        shutil.copy2(REPO_ROOT / "pyproject.toml", root / "pyproject.toml")
-        _assert_ruff_lint_matches_gate_scope(root)
+        _extract_delivery_archive(_SYNC_PR_240_DELIVERY_REF, root)
+        _assert_delivered_tree_passes_ruff(root)
+
+
+def test_a_lint_fault_in_the_delivered_tree_is_reported(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """A lint fault in unpacked delivered scripts must fail the delivery lint tests."""
+    real_extract = _extract_delivery_archive
+    monkeypatch.setattr(f"{__name__}._sync_pr_240_delivery_ref_available", lambda: True)
+
+    def _extract_clean_head(ref: str, dest: Path) -> None:
+        assert ref == _SYNC_PR_240_DELIVERY_REF
+        real_extract("HEAD", dest)
+
+    monkeypatch.setattr(f"{__name__}._extract_delivery_archive", _extract_clean_head)
+    test_sync_pr_240_simulated_regeneration_passes_gate_ruff_scope()
+    test_sync_pr_240_simulated_regeneration_clears_delivery_n816()
+
+    def _extract_with_f401_fault(ref: str, dest: Path) -> None:
+        assert ref == _SYNC_PR_240_DELIVERY_REF
+        real_extract("HEAD", dest)
+        target = dest / "scripts" / "ledger_validate.py"
+        original = target.read_text(encoding="utf-8")
+        target.write_text(
+            original + "\nimport os as _unused_delivery_lint_fault_probe\n",
+            encoding="utf-8",
+        )
+
+    monkeypatch.setattr(f"{__name__}._extract_delivery_archive", _extract_with_f401_fault)
+    with pytest.raises(AssertionError) as gate_exc:
+        test_sync_pr_240_simulated_regeneration_passes_gate_ruff_scope()
+    assert "F401" in str(gate_exc.value)
+    assert "ledger_validate.py" in str(gate_exc.value)
+
+    with pytest.raises(AssertionError) as n816_gate_exc:
+        test_sync_pr_240_simulated_regeneration_clears_delivery_n816()
+    assert "F401" in str(n816_gate_exc.value)
+    assert "ledger_validate.py" in str(n816_gate_exc.value)
+
+    def _extract_with_n816_fault(ref: str, dest: Path) -> None:
+        assert ref == _SYNC_PR_240_DELIVERY_REF
+        real_extract("HEAD", dest)
+        target = dest / "scripts" / "ledger_validate.py"
+        original = target.read_text(encoding="utf-8")
+        broken = original.replace("_SUBPROCESS_ERRORS", "_subpsubp_ERRORS")
+        assert broken != original
+        target.write_text(broken, encoding="utf-8")
+
+    monkeypatch.setattr(f"{__name__}._extract_delivery_archive", _extract_with_n816_fault)
+    with pytest.raises(AssertionError) as n816_exc:
+        test_sync_pr_240_simulated_regeneration_clears_delivery_n816()
+    assert "N816" in str(n816_exc.value)
+    assert "_subpsubp_ERRORS" in str(n816_exc.value)
 
 
 def test_deliberate_break_corrupted_exception_tuple_name_fails_ruff(tmp_path: Path) -> None:
