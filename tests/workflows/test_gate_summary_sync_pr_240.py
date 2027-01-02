@@ -254,7 +254,7 @@ def test_after_merge_preflight_reports_lint_fault_in_regenerated_delivery(
     monkeypatch.setattr(test_repo_hygiene, "_git_show_text", fake_git_show_text)
     monkeypatch.setattr(test_repo_hygiene, "_extract_delivery_archive", fake_extract_with_fault)
 
-    with pytest.raises(AssertionError, match=r"F401.*ledger_validate\.py"):
+    with pytest.raises(AssertionError, match=r"F401[^\n]*\n\s*-->\s+\S*ledger_validate\.py"):
         test_after_merge_sync_pr_240_regenerated_gate_summary_preflight(
             gate_artifacts_root, tmp_path
         )
